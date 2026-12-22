@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import date, datetime
+import hashlib
 
 import pandas as pd
 import streamlit as st
 
 import config
+import matching_ui
 import service
 
 st.set_page_config(page_title="JobMate AI", page_icon="💼", layout="wide")
@@ -73,6 +75,11 @@ DEFAULTS = {
     "autocollect_kw_text": None,  # 키워드 자동 수집 입력 텍스트(세션 유지)
     "autocollect_result": None,   # 직전 자동 수집 결과(AutoCollectResult)
     "cache_clear_confirm": False, # 로컬 캐시 비우기 확인 토글
+    "match_resume_text": "",      # 이력서 매칭 입력 텍스트
+    "match_uploaded_sig": None,   # 업로드 파일 중복 반영 방지 시그니처
+    "match_sheet_rows": None,     # 이력서 매칭용 Google Sheets 공고 캐시
+    "match_sheet_error": None,    # 이력서 매칭용 Google Sheets 오류 메시지
+    "match_results": None,        # 직전 이력서 매칭 결과 리스트
 }
 for _k, _v in DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
@@ -917,6 +924,246 @@ def _render_dashboard_tab() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 탭 5: 이력서 매칭
+# ---------------------------------------------------------------------------
+def _render_match_result_card(rank: int, item: dict) -> None:
+    """랭킹된 단일 공고 매칭 결과를 카드 형태로 렌더링한다."""
+    job = item.get("job") or {}
+    match = item.get("match") or {}
+    info = matching_ui.extract_job_display_fields(job)
+
+    score = match.get("score", 0)
+    summary_lines = match.get("summary_3lines") or []
+    matched_skills = match.get("matched_skills") or []
+    missing_skills = match.get("missing_skills") or []
+    fit_reason = match.get("fit_reason") or ""
+    source = match.get("source") or "rule"
+
+    with st.container(border=True):
+        c_title, c_badge = st.columns([4, 2])
+        with c_title:
+            title_text = f"#### #{rank}. {info['company']} · {info['position']}"
+            st.markdown(title_text)
+            if info["company_type"]:
+                st.caption(info["company_type"])
+        with c_badge:
+            badges_html = (
+                f"<div style='text-align:right;'>"
+                f"{matching_ui.render_score_badge_html(score)} "
+                f"{matching_ui.render_source_badge_html(source)}"
+                f"</div>"
+            )
+            st.markdown(badges_html, unsafe_allow_html=True)
+
+        if summary_lines:
+            st.markdown("**3줄 핵심 요약**")
+            st.markdown("\n".join(f"- {line}" for line in summary_lines[:3]))
+
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.markdown("**일치 스킬**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    matched_skills, kind="matched", empty_text="직접 일치 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+        with sc2:
+            st.markdown("**부족 / 확인 필요 스킬**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    missing_skills, kind="missing", empty_text="핵심 누락 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+
+        if fit_reason:
+            st.markdown(f"**적합도 근거:** {fit_reason}")
+
+        if info["url"]:
+            st.link_button("🔗 원문 보기", info["url"])
+
+
+def _render_matching_tab() -> None:
+    st.subheader("🎯 이력서 매칭")
+    st.caption(
+        "이력서/프로필을 기준으로 채용 공고의 적합도(0~100점)와 매칭/부족 스킬을 분석합니다."
+    )
+
+    # 1) 이력서 입력: 파일 업로드(.md/.txt) 또는 직접 붙여넣기
+    c_up, c_sample = st.columns([4, 1.5])
+    with c_up:
+        uploaded = st.file_uploader(
+            "이력서 파일 업로드 (.md / .txt)",
+            type=["md", "txt"],
+            key="match_resume_uploader",
+        )
+    with c_sample:
+        st.write("")
+        st.write("")
+        if st.button("📝 샘플 이력서 채우기", key="match_fill_sample_resume"):
+            st.session_state.match_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.rerun()
+
+    if uploaded is not None:
+        raw_bytes = uploaded.getvalue()
+        sig = (uploaded.name, hashlib.sha256(raw_bytes).hexdigest())
+        if st.session_state.match_uploaded_sig != sig:
+            decoded = matching_ui.decode_uploaded_resume(raw_bytes)
+            st.session_state.match_resume_text = decoded
+            st.session_state.match_uploaded_sig = sig
+            st.toast(f"'{uploaded.name}' 내용을 불러왔습니다.")
+
+    resume_text = st.text_area(
+        "이력서 / 프로필 텍스트 (직접 붙여넣기 또는 업로드 후 편집 가능)",
+        key="match_resume_text",
+        height=200,
+        placeholder="보유 기술(Python, SQL, LLM, RAG 등), 주요 프로젝트 경험, 희망 직무를 입력하세요.",
+    )
+
+    # 2) 분석 모드 토글 (기본 오프라인 규칙 기반 $0)
+    use_gemini = st.toggle(
+        "Gemini AI 심층 분석 사용 (체크 해제 시 오프라인 규칙 기반 $0)",
+        value=False,
+        key="match_use_gemini",
+    )
+    if use_gemini and not service.health().get("gemini"):
+        st.caption(
+            "⚠️ `GEMINI_API_KEY`가 설정되지 않아 실행 시 오프라인 규칙 기반 분석으로 자동 폴백됩니다."
+        )
+
+    st.divider()
+
+    # 3) 분석 대상 공고 소스 선택 (Sheets 오프라인/빈 상태에서도 테스트 가능)
+    source_mode = st.radio(
+        "분석 대상 공고 소스",
+        [
+            "Google Sheets 공고",
+            "샘플 공고 (오프라인 테스트)",
+            "공고 직접 붙여넣기 (오프라인)",
+        ],
+        horizontal=True,
+        key="match_job_source",
+    )
+
+    target_rows: list[dict] = []
+
+    if source_mode == "Google Sheets 공고":
+        c_info, c_ref = st.columns([4, 1])
+        with c_ref:
+            if st.button("시트 새로고침", key="match_sheet_refresh"):
+                st.session_state.match_sheet_rows = None
+                st.session_state.match_sheet_error = None
+
+        if (
+            st.session_state.match_sheet_rows is None
+            and st.session_state.match_sheet_error is None
+        ):
+            try:
+                with st.spinner("Google Sheets 공고 불러오는 중…"):
+                    st.session_state.match_sheet_rows = service.list_jobs(online=True)
+            except Exception as e:
+                st.session_state.match_sheet_rows = []
+                st.session_state.match_sheet_error = str(e)
+
+        with c_info:
+            if st.session_state.match_sheet_error:
+                st.warning(
+                    f"Google Sheets 연결에 실패했습니다: {st.session_state.match_sheet_error}\n\n"
+                    "오프라인 환경이라면 위의 **'샘플 공고 (오프라인 테스트)'** 또는 "
+                    "**'공고 직접 붙여넣기 (오프라인)'**를 선택해 바로 테스트할 수 있습니다."
+                )
+            else:
+                rows = st.session_state.match_sheet_rows or []
+                if rows:
+                    st.caption(f"Google Sheets에서 {len(rows)}건의 공고를 불러왔습니다.")
+                else:
+                    st.info(
+                        "Google Sheets에 저장된 공고가 없습니다. "
+                        "'샘플 공고 (오프라인 테스트)' 또는 '공고 직접 붙여넣기'로 매칭을 체험해 보세요."
+                    )
+        target_rows = st.session_state.match_sheet_rows or []
+
+    elif source_mode == "샘플 공고 (오프라인 테스트)":
+        target_rows = list(matching_ui.SAMPLE_JOBS)
+        st.caption(
+            f"오프라인 데모용 샘플 공고 {len(target_rows)}건 "
+            "(AI Engineer · Data Analyst · iOS 개발자)을 대상으로 매칭합니다."
+        )
+
+    else:
+        mc1, mc2 = st.columns(2)
+        manual_company = mc1.text_input(
+            "회사명 (선택)", key="match_manual_company", placeholder="예: 에이아이랩"
+        )
+        manual_position = mc2.text_input(
+            "포지션 (선택)", key="match_manual_position", placeholder="예: AI Engineer"
+        )
+        manual_jd = st.text_area(
+            "공고 본문 (주요업무 / 자격요건 붙여넣기)",
+            key="match_manual_jd",
+            height=140,
+            placeholder="채용 공고의 주요업무와 자격요건을 붙여넣으세요.",
+        )
+        manual_pref = st.text_area(
+            "우대사항 (선택)",
+            key="match_manual_pref",
+            height=80,
+            placeholder="우대 스킬이나 경험이 있다면 입력하세요.",
+        )
+        manual_row = matching_ui.build_manual_job_row(
+            company=manual_company,
+            position=manual_position,
+            jd_text=manual_jd,
+            preferred=manual_pref,
+        )
+        if manual_row is not None:
+            target_rows = [manual_row]
+
+    # 4) 실행 버튼
+    run_match = st.button(
+        "🎯 적합도 분석 실행",
+        type="primary",
+        key="match_run_btn",
+    )
+
+    if run_match:
+        if not (resume_text or "").strip():
+            st.warning("이력서/프로필 텍스트를 입력하거나 파일을 업로드해주세요.")
+        elif not target_rows:
+            st.warning("분석할 공고가 없습니다. 공고 소스를 확인하거나 샘플/직접 입력 모드를 사용해주세요.")
+        else:
+            spinner_msg = (
+                "Gemini AI로 심층 매칭 분석 중…"
+                if use_gemini
+                else "오프라인 규칙 기반 매칭 분석 중…"
+            )
+            try:
+                with st.spinner(spinner_msg):
+                    st.session_state.match_results = service.rank_jobs_for_resume(
+                        resume_text,
+                        rows=target_rows,
+                        use_gemini=use_gemini,
+                    )
+            except Exception as e:
+                st.error(f"매칭 분석 실패: {e}")
+
+    # 5) 결과 카드 렌더링
+    results = st.session_state.match_results
+    if results is None:
+        return
+    if not results:
+        st.info("표시할 매칭 결과가 없습니다.")
+        return
+
+    st.divider()
+    top_score = results[0].get("match", {}).get("score", 0)
+    st.markdown(f"### 매칭 결과 ({len(results)}건 · 최고 적합도 {top_score}점)")
+    for idx, item in enumerate(results, start=1):
+        _render_match_result_card(idx, item)
+
+
+# ---------------------------------------------------------------------------
 # 메인 — 좌측 사이드바: 브랜드(상단) → 메뉴(일반 링크) → 환경 상태(최하단)
 # ---------------------------------------------------------------------------
 _pages = [
@@ -925,6 +1172,7 @@ _pages = [
     st.Page(_render_list_tab, title="목록", icon="📋", url_path="list"),
     st.Page(_render_notify_tab, title="마감 알림", icon="🔔", url_path="notify"),
     st.Page(_render_status_tab, title="지원상태 변경", icon="✏️", url_path="status"),
+    st.Page(_render_matching_tab, title="이력서 매칭", icon="🎯", url_path="matching"),
 ]
 _nav = st.navigation(_pages, position="hidden")  # 기본 메뉴 숨김 → 아래 page_link로 직접 배치
 
@@ -937,6 +1185,7 @@ with st.sidebar:
     st.markdown("**채용공고**")
     st.page_link(_pages[1])           # 수집
     st.page_link(_pages[2])           # 목록
+    st.page_link(_pages[5])           # 이력서 매칭
     st.markdown("**알림 · 관리**")
     st.page_link(_pages[3])           # 마감 알림
     st.page_link(_pages[4])           # 지원상태 변경

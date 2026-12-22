@@ -1,0 +1,49 @@
+name: Weekly Parser Healthcheck
+
+on:
+  schedule:
+    # 매주 월요일 00:00 UTC (KST 09:00) 자동 실행
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+jobs:
+  parser-healthcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest ruff
+
+      - name: Sanity check test collection
+        run: pytest --collect-only -q
+
+      - name: Run unit test suite
+        run: pytest -q
+
+      - name: Live recruitment searcher & parser smoke check
+        run: |
+          python - <<'EOF'
+          import sys
+          sys.path.insert(0, "src")
+          from searchers.wanted import search_wanted
+          from parsers.wanted import parse_wanted
+
+          hits = search_wanted("데이터 분석", limit=2)
+          assert hits, "Wanted live search returned 0 results — API/DOM may have changed"
+          url = hits[0].get("url") or ""
+          assert url, f"Missing URL in search hit: {hits[0]}"
+          post = parse_wanted(url)
+          assert post.company and post.position, f"Wanted parser failed to extract core fields: {post}"
+          print(f"Live smoke check OK: {post.company} / {post.position} ({url})")
+          EOF
