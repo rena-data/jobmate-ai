@@ -80,6 +80,8 @@ DEFAULTS = {
     "match_sheet_rows": None,     # 이력서 매칭용 Google Sheets 공고 캐시
     "match_sheet_error": None,    # 이력서 매칭용 Google Sheets 오류 메시지
     "match_results": None,        # 직전 이력서 매칭 결과 리스트
+    "match_results_online": False,  # 직전 매칭 결과가 Google Sheets 소스인지 여부
+    "match_status_overrides": {},   # 매칭 카드 원클릭 상태 변경 반영(세션 표시용)
 }
 for _k, _v in DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
@@ -497,11 +499,67 @@ def _handle_save() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 탭 2: 목록
+# 탭 2: 목록 (테이블 / 칸반 보드)
 # ---------------------------------------------------------------------------
+def _record_deadline_for_badge(record: dict) -> str:
+    """온라인/오프라인 공고 dict에서 D-Day 배지 계산용 마감일 문자열 추출."""
+    dtype = str(record.get("마감유형", "") or "").strip().lower()
+    if dtype == "rolling":
+        return "상시"
+    return str(
+        record.get("마감일(파싱)")
+        or record.get("마감일(원본)")
+        or record.get("deadline_parsed")
+        or record.get("deadline_raw")
+        or ""
+    )
+
+
+def _render_kanban_board(records: list[dict], *, online: bool) -> None:
+    """저장된 공고를 5단계 칸반 컬럼(관심·지원·서류·면접·최종)으로 렌더링한다."""
+    grouped = matching_ui.group_jobs_for_kanban(records)
+    if not online:
+        st.caption(
+            "ⓘ 로컬 캐시 항목은 상태·마감일 정보가 없어 '관심' 컬럼에 기본 배치됩니다. "
+            "전체 파이프라인과 D-Day 배지는 'Google Sheets (온라인)'에서 확인할 수 있습니다."
+        )
+    else:
+        st.caption(
+            "ⓘ 긴급도 배지: 🔴 D-2 이내 · 🟠 D-7 이내 · 🟢 여유 · ⚪ 상시/마감"
+        )
+
+    cols = st.columns(len(matching_ui.KANBAN_COLUMNS))
+    for col_idx, col_name in enumerate(matching_ui.KANBAN_COLUMNS):
+        items = grouped.get(col_name, [])
+        with cols[col_idx]:
+            st.markdown(f"#### {col_name} ({len(items)})")
+            if not items:
+                st.caption("공고 없음")
+                continue
+            for item_idx, rec in enumerate(items):
+                info = matching_ui.extract_job_display_fields(rec)
+                deadline_str = _record_deadline_for_badge(rec)
+                dday_info = matching_ui.format_dday_badge(deadline_str)
+                cur_status = str(rec.get("상태", "") or rec.get("status", "") or "")
+                with st.container(border=True):
+                    st.markdown(f"**{info['company']}**")
+                    st.caption(info["position"])
+                    badge_parts = [dday_info["html"]]
+                    if cur_status and cur_status not in {"interest", "applied"}:
+                        badge_parts.append(_status_badge(cur_status))
+                    st.markdown(" ".join(badge_parts), unsafe_allow_html=True)
+                    if online:
+                        if st.button(
+                            "📋 상세",
+                            key=f"kanban_det_{col_idx}_{item_idx}",
+                            width="stretch",
+                        ):
+                            _render_job_detail_dialog(rec)
+
+
 def _render_list_tab() -> None:
     st.subheader("저장된 공고 목록")
-    c1, c2 = st.columns([4, 1])
+    c1, c2, c3 = st.columns([3, 2.5, 1])
     with c1:
         source = st.radio(
             "데이터 소스",
@@ -510,6 +568,13 @@ def _render_list_tab() -> None:
             key="list_source",
         )
     with c2:
+        view_mode = st.radio(
+            "보기 방식",
+            ["테이블 보기", "칸반 보드 보기"],
+            horizontal=True,
+            key="list_view_mode",
+        )
+    with c3:
         st.write("")
         if st.button("새로고침", key="list_refresh"):
             st.session_state.jobs_cache = None
@@ -532,13 +597,16 @@ def _render_list_tab() -> None:
         st.info("저장된 공고가 없습니다.")
         return
 
-    if online:
+    if view_mode == "칸반 보드 보기":
+        _render_kanban_board(records, online=online)
+    elif online:
         st.caption("ⓘ 행을 클릭하면 상세 보기 + 상태/메모 편집 창이 열립니다.")
         view = [
             {
                 "회사": r.get("회사명", ""),
                 "포지션": r.get("포지션", ""),
                 "마감일": r.get("마감일(파싱)", "") or r.get("마감일(원본)", ""),
+                "D-Day": matching_ui.format_dday_badge(_record_deadline_for_badge(r))["label"],
                 "상태": service.STATUS_LABELS.get(str(r.get("상태", "")), r.get("상태", "")),
                 "등록일": r.get("등록일", ""),
                 "수집방식": r.get("수집방식", "") or "수동",
@@ -575,6 +643,7 @@ def _render_list_tab() -> None:
         st.dataframe(view, width="stretch", hide_index=True)
         st.caption("ⓘ 상세 보기는 'Google Sheets (온라인)' 소스에서 지원됩니다.")
 
+    if not online:
         st.divider()
         confirm = st.checkbox(
             "로컬 캐시를 비우면 되돌릴 수 없습니다 (Google Sheets 데이터는 유지).",
@@ -926,7 +995,54 @@ def _render_dashboard_tab() -> None:
 # ---------------------------------------------------------------------------
 # 탭 5: 이력서 매칭
 # ---------------------------------------------------------------------------
-def _render_match_result_card(rank: int, item: dict) -> None:
+def _apply_match_card_status(
+    *,
+    card_key: str,
+    url: str,
+    company: str,
+    target_status: str,
+    online_sheets: bool,
+) -> None:
+    """매칭 카드 원클릭 상태 변경 (Sheets 연결 시 반영, 오프라인 시 토스트 피드백)."""
+    label = service.STATUS_LABELS.get(target_status, target_status)
+    health_info = service.health()
+    sheets_connected = bool(
+        health_info.get("sheets_id") and health_info.get("credentials_file")
+    )
+
+    st.session_state.match_status_overrides[card_key] = target_status
+
+    if not online_sheets or not sheets_connected or not url:
+        st.toast(
+            f"오프라인 모드: '{company}' 공고를 '{label}' 상태로 표시했습니다. "
+            "(Google Sheets 연결 시 자동 저장)",
+            icon="ℹ️",
+        )
+        return
+
+    try:
+        updated = service.change_status(url, target_status)
+    except Exception as e:
+        st.toast(
+            f"Google Sheets 연결 실패로 화면에만 '{label}' 표시했습니다: {e}",
+            icon="⚠️",
+        )
+        return
+
+    if updated:
+        st.session_state.jobs_cache = None
+        st.session_state.status_records = None
+        st.session_state.dash_rows = None
+        st.session_state.match_sheet_rows = None
+        st.toast(f"'{company}' 상태를 '{label}'(으)로 저장했습니다.", icon="✅")
+    else:
+        st.toast(
+            f"시트에서 '{company}' 공고를 찾을 수 없어 화면에만 '{label}' 표시했습니다.",
+            icon="⚠️",
+        )
+
+
+def _render_match_result_card(rank: int, item: dict, *, online_sheets: bool = False) -> None:
     """랭킹된 단일 공고 매칭 결과를 카드 형태로 렌더링한다."""
     job = item.get("job") or {}
     match = item.get("match") or {}
@@ -939,18 +1055,35 @@ def _render_match_result_card(rank: int, item: dict) -> None:
     fit_reason = match.get("fit_reason") or ""
     source = match.get("source") or "rule"
 
+    card_key = info["url"] or f"{rank}:{info['company']}:{info['position']}"
+    cur_status = (
+        st.session_state.match_status_overrides.get(card_key)
+        or str(job.get("상태", "") or job.get("status", "") or "")
+    )
+    deadline_str = _record_deadline_for_badge(job)
+    dday_html = (
+        matching_ui.format_dday_badge(deadline_str)["html"] if deadline_str else ""
+    )
+
     with st.container(border=True):
-        c_title, c_badge = st.columns([4, 2])
+        c_title, c_badge = st.columns([4, 2.5])
         with c_title:
             title_text = f"#### #{rank}. {info['company']} · {info['position']}"
             st.markdown(title_text)
             if info["company_type"]:
                 st.caption(info["company_type"])
         with c_badge:
+            badge_items = [
+                matching_ui.render_score_badge_html(score),
+                matching_ui.render_source_badge_html(source),
+            ]
+            if dday_html:
+                badge_items.append(dday_html)
+            if cur_status:
+                badge_items.append(_status_badge(cur_status))
             badges_html = (
-                f"<div style='text-align:right;'>"
-                f"{matching_ui.render_score_badge_html(score)} "
-                f"{matching_ui.render_source_badge_html(source)}"
+                f"<div style='text-align:right;line-height:2;'>"
+                f"{' '.join(badge_items)}"
                 f"</div>"
             )
             st.markdown(badges_html, unsafe_allow_html=True)
@@ -980,8 +1113,28 @@ def _render_match_result_card(rank: int, item: dict) -> None:
         if fit_reason:
             st.markdown(f"**적합도 근거:** {fit_reason}")
 
-        if info["url"]:
-            st.link_button("🔗 원문 보기", info["url"])
+        act1, act2, act3, _ = st.columns([1.2, 1.4, 1.4, 3])
+        with act1:
+            if st.button("⭐ 관심", key=f"match_interest_{rank}"):
+                _apply_match_card_status(
+                    card_key=card_key,
+                    url=info["url"],
+                    company=info["company"],
+                    target_status="interest",
+                    online_sheets=online_sheets,
+                )
+        with act2:
+            if st.button("📨 지원완료", key=f"match_applied_{rank}"):
+                _apply_match_card_status(
+                    card_key=card_key,
+                    url=info["url"],
+                    company=info["company"],
+                    target_status="applied",
+                    online_sheets=online_sheets,
+                )
+        with act3:
+            if info["url"]:
+                st.link_button("🔗 원문 보기", info["url"])
 
 
 def _render_matching_tab() -> None:
@@ -1145,10 +1298,13 @@ def _render_matching_tab() -> None:
                         rows=target_rows,
                         use_gemini=use_gemini,
                     )
+                    st.session_state.match_results_online = (
+                        source_mode == "Google Sheets 공고"
+                    )
             except Exception as e:
                 st.error(f"매칭 분석 실패: {e}")
 
-    # 5) 결과 카드 렌더링
+    # 5) 결과 요약(부족 스킬 TOP 5) + 결과 카드 렌더링
     results = st.session_state.match_results
     if results is None:
         return
@@ -1159,8 +1315,24 @@ def _render_matching_tab() -> None:
     st.divider()
     top_score = results[0].get("match", {}).get("score", 0)
     st.markdown(f"### 매칭 결과 ({len(results)}건 · 최고 적합도 {top_score}점)")
+
+    top_missing = matching_ui.aggregate_missing_skills(results, top_n=5)
+    st.markdown("#### 📊 부족 스킬 TOP 5")
+    if top_missing:
+        st.caption("분석된 공고들에서 가장 자주 부족 스킬로 지적된 기술입니다.")
+        missing_df = pd.DataFrame(
+            {
+                "스킬": [skill for skill, _ in top_missing],
+                "공고 수": [count for _, count in top_missing],
+            }
+        ).set_index("스킬")
+        st.bar_chart(missing_df, horizontal=True)
+    else:
+        st.caption("공통으로 부족한 스킬이 발견되지 않았습니다.")
+
+    online_sheets = bool(st.session_state.match_results_online)
     for idx, item in enumerate(results, start=1):
-        _render_match_result_card(idx, item)
+        _render_match_result_card(idx, item, online_sheets=online_sheets)
 
 
 # ---------------------------------------------------------------------------

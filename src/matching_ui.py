@@ -5,7 +5,9 @@ Streamlit 런타임에 의존하지 않아 단위 테스트에서 단독으로 �
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from html import escape
+import re
 from typing import Any
 
 # 오프라인 테스트/데모용 샘플 채용 공고 (Google Sheets 미연결 시에도 즉시 실행 가능)
@@ -167,3 +169,195 @@ def build_manual_job_row(
         "우대사항": pref,
         "URL": "",
     }
+
+
+# ---------------------------------------------------------------------------
+# 부족 스킬 집계 / D-Day 긴급도 배지 / 칸반 상태 그룹핑
+# ---------------------------------------------------------------------------
+KANBAN_COLUMNS: tuple[str, ...] = ("관심", "지원", "서류", "면접", "최종")
+
+_KANBAN_STATUS_MAP: dict[str, str] = {
+    "interest": "관심",
+    "hold": "관심",
+    "관심": "관심",
+    "관심공고": "관심",
+    "보류": "관심",
+    "applied": "지원",
+    "지원": "지원",
+    "지원완료": "지원",
+    "document_pass": "서류",
+    "document_fail": "서류",
+    "서류": "서류",
+    "서류합격": "서류",
+    "서류탈락": "서류",
+    "interview": "면접",
+    "interview_fail": "면접",
+    "면접": "면접",
+    "면접예정": "면접",
+    "면접탈락": "면접",
+    "final_pass": "최종",
+    "rejected": "최종",
+    "closed": "최종",
+    "최종": "최종",
+    "최종합격": "최종",
+    "불합격": "최종",
+    "마감": "최종",
+}
+
+_ISO_DATE_RE = re.compile(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})")
+
+
+def aggregate_missing_skills(
+    results: list[dict[str, Any]],
+    *,
+    top_n: int = 5,
+) -> list[tuple[str, int]]:
+    """매칭 결과 리스트에서 가장 자주 등장한 부족 스킬 TOP N을 집계한다.
+
+    각 항목은 ``{"job": ..., "match": {"missing_skills": [...]}}`` 또는
+    ``{"missing_skills": [...]}`` 형식을 모두 지원한다.
+    한 공고 내 중복 스킬은 1회로 계산하며, 동률이면 스킬명 오름차순으로 정렬한다.
+    """
+    if not results or top_n <= 0:
+        return []
+
+    counts: dict[str, int] = {}
+    display_names: dict[str, str] = {}
+
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        match_obj = item.get("match") if isinstance(item.get("match"), dict) else item
+        raw_skills = match_obj.get("missing_skills") or []
+        seen_in_item: set[str] = set()
+        for raw in raw_skills:
+            skill = str(raw).strip()
+            if not skill:
+                continue
+            key = skill.casefold()
+            if key in seen_in_item:
+                continue
+            seen_in_item.add(key)
+            display_names.setdefault(key, skill)
+            counts[key] = counts.get(key, 0) + 1
+
+    ranked = sorted(
+        counts.items(),
+        key=lambda kv: (-kv[1], display_names[kv[0]].casefold()),
+    )
+    return [(display_names[k], cnt) for k, cnt in ranked[:top_n]]
+
+
+def _build_dday_badge(
+    *,
+    label: str,
+    urgency: str,
+    color: str,
+    days_left: int | None,
+) -> dict[str, Any]:
+    html = (
+        f"<span style='display:inline-block;background:{color};color:#ffffff;"
+        f"padding:2px 8px;border-radius:999px;font-size:0.78rem;font-weight:700;'>"
+        f"{escape(label)}</span>"
+    )
+    return {
+        "label": label,
+        "urgency": urgency,
+        "color": color,
+        "days_left": days_left,
+        "html": html,
+    }
+
+
+def format_dday_badge(
+    deadline_str: str | None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """마감일 문자열을 긴급도별 색상 배지 정보로 변환한다.
+
+    긴급도 기준:
+      - D-2 이내 (0 <= diff <= 2): 빨강 (`#B91C1C`, urgency=`urgent`)
+      - D-7 이내 (3 <= diff <= 7): 주황 (`#D97706`, urgency=`soon`)
+      - 여유 (diff > 7): 초록 (`#15803D`, urgency=`safe`)
+      - 마감 (diff < 0 또는 '마감'/'closed'): 회색 (`#6B7280`, urgency=`closed`)
+      - 상시/미정/파싱불가: 회색 (`#6B7280`, urgency=`rolling`)
+    """
+    raw = str(deadline_str or "").strip()
+    if not raw:
+        return _build_dday_badge(
+            label="상시", urgency="rolling", color="#6B7280", days_left=None
+        )
+
+    lowered = raw.lower()
+    if lowered in {"마감", "closed", "접수마감", "채용마감"}:
+        return _build_dday_badge(
+            label="마감", urgency="closed", color="#6B7280", days_left=None
+        )
+    if any(token in lowered for token in ("상시", "rolling", "채용시", "채용 시", "unknown", "미정")):
+        return _build_dday_badge(
+            label="상시", urgency="rolling", color="#6B7280", days_left=None
+        )
+
+    parsed_date: date | None = None
+    match = _ISO_DATE_RE.search(raw)
+    if match:
+        y, m, d = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        try:
+            parsed_date = date(y, m, d)
+        except ValueError:
+            parsed_date = None
+    else:
+        try:
+            parsed_date = datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError:
+            parsed_date = None
+
+    if parsed_date is None:
+        return _build_dday_badge(
+            label="상시", urgency="rolling", color="#6B7280", days_left=None
+        )
+
+    ref_today = today or date.today()
+    diff = (parsed_date - ref_today).days
+    if diff < 0:
+        return _build_dday_badge(
+            label="마감", urgency="closed", color="#6B7280", days_left=diff
+        )
+    if diff == 0:
+        return _build_dday_badge(
+            label="D-Day", urgency="urgent", color="#B91C1C", days_left=0
+        )
+    if diff <= 2:
+        return _build_dday_badge(
+            label=f"D-{diff}", urgency="urgent", color="#B91C1C", days_left=diff
+        )
+    if diff <= 7:
+        return _build_dday_badge(
+            label=f"D-{diff}", urgency="soon", color="#D97706", days_left=diff
+        )
+    return _build_dday_badge(
+        label=f"D-{diff}", urgency="safe", color="#15803D", days_left=diff
+    )
+
+
+def resolve_kanban_column(status: str | None) -> str:
+    """지원 상태 코드/라벨을 칸반 5개 컬럼('관심', '지원', '서류', '면접', '최종') 중 하나로 매핑."""
+    key = str(status or "").strip().lower()
+    if key in _KANBAN_STATUS_MAP:
+        return _KANBAN_STATUS_MAP[key]
+    raw = str(status or "").strip()
+    return _KANBAN_STATUS_MAP.get(raw, "관심")
+
+
+def group_jobs_for_kanban(
+    records: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """공고 목록을 칸반 보드 5개 컬럼('관심', '지원', '서류', '면접', '최종')으로 그룹핑한다."""
+    grouped: dict[str, list[dict[str, Any]]] = {col: [] for col in KANBAN_COLUMNS}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        raw_status = rec.get("상태") if "상태" in rec else rec.get("status", "")
+        col = resolve_kanban_column(str(raw_status or ""))
+        grouped[col].append(rec)
+    return grouped
