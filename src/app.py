@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import date, datetime
+import hashlib
 
 import pandas as pd
 import streamlit as st
@@ -1006,7 +1007,7 @@ def _render_matching_tab() -> None:
 
     if uploaded is not None:
         raw_bytes = uploaded.getvalue()
-        sig = (uploaded.name, len(raw_bytes))
+        sig = (uploaded.name, hashlib.sha256(raw_bytes).hexdigest())
         if st.session_state.match_uploaded_sig != sig:
             decoded = matching_ui.decode_uploaded_resume(raw_bytes)
             st.session_state.match_resume_text = decoded

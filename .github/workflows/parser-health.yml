@@ -28,5 +28,22 @@ jobs:
       - name: Sanity check test collection
         run: pytest --collect-only -q
 
-      - name: Run parser and unit test suite
+      - name: Run unit test suite
         run: pytest -q
+
+      - name: Live recruitment searcher & parser smoke check
+        run: |
+          python - <<'EOF'
+          import sys
+          sys.path.insert(0, "src")
+          from searchers.wanted import search_wanted
+          from parsers.wanted import parse_wanted
+
+          hits = search_wanted("데이터 분석", limit=2)
+          assert hits, "Wanted live search returned 0 results — API/DOM may have changed"
+          url = hits[0].get("url") or ""
+          assert url, f"Missing URL in search hit: {hits[0]}"
+          post = parse_wanted(url)
+          assert post.company and post.position, f"Wanted parser failed to extract core fields: {post}"
+          print(f"Live smoke check OK: {post.company} / {post.position} ({url})")
+          EOF
