@@ -18,6 +18,11 @@ from datetime import date, datetime
 
 import config
 from classify import classify_role
+from interview_prep import (
+    export_applications_csv as _export_applications_csv,
+    export_applications_markdown as _export_applications_markdown,
+    generate_interview_prep as _generate_interview_prep,
+)
 from matcher import MatchResult, match_job, rank_jobs
 from parsers.base import (
     JobPost,
@@ -681,3 +686,32 @@ def rank_jobs_for_resume(
         top_k=top_k,
     )
     return [{"job": job, "match": result.to_dict()} for job, result in ranked]
+
+
+# ---------------------------------------------------------------------------
+# 면접 준비 & 지원 현황 내보내기 (interview_prep.py 래퍼)
+# ---------------------------------------------------------------------------
+def build_interview_prep(
+    job: dict,
+    resume_text: str,
+    match_result: dict | MatchResult | None = None,
+    *,
+    use_ai: bool = False,
+) -> dict:
+    """단일 공고에 대한 맞춤형 면접 질문·어필 포인트·체크리스트 생성."""
+    return _generate_interview_prep(
+        job,
+        resume_text,
+        match_result,
+        use_ai=use_ai,
+    )
+
+
+def export_applications_markdown(jobs: list[dict]) -> str:
+    """지원 공고 목록을 Markdown 리포트로 내보내기."""
+    return _export_applications_markdown(jobs)
+
+
+def export_applications_csv(jobs: list[dict]) -> str:
+    """지원 공고 목록을 CSV(수식 인젝션 방어 적용)로 내보내기."""
+    return _export_applications_csv(jobs)

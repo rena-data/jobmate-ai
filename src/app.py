@@ -82,6 +82,7 @@ DEFAULTS = {
     "match_results": None,        # 직전 이력서 매칭 결과 리스트
     "match_results_online": False,  # 직전 매칭 결과가 Google Sheets 소스인지 여부
     "match_status_overrides": {},   # 매칭 카드 원클릭 상태 변경 반영(세션 표시용)
+    "interview_prep_result": None,  # 직전 면접 준비 가이드 생성 결과
 }
 for _k, _v in DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
@@ -1336,6 +1337,230 @@ def _render_matching_tab() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 탭 7: 면접 준비 & 지원 현황 내보내기
+# ---------------------------------------------------------------------------
+def _safe_filename_part(value: str, fallback: str = "job") -> str:
+    cleaned = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in (value or "").strip())
+    cleaned = "_".join(part for part in cleaned.split("_") if part)
+    return cleaned[:40] or fallback
+
+
+def _render_interview_prep_tab() -> None:
+    st.subheader("🎤 면접 준비")
+    st.caption(
+        "저장된 공고와 이력서 매칭 결과를 바탕으로 맞춤형 면접 질문, 어필 포인트, "
+        "학습 체크리스트 및 지원 현황 리포트를 생성합니다."
+    )
+
+    # 1) 이력서 입력 (이력서 매칭 탭과 세션 공유)
+    c_resume_hdr, c_resume_btn = st.columns([4, 1.5])
+    with c_resume_hdr:
+        st.markdown("##### 1. 이력서 / 프로필")
+    with c_resume_btn:
+        if st.button("📝 샘플 이력서 채우기", key="prep_fill_sample_resume"):
+            st.session_state.match_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.rerun()
+
+    resume_text = st.text_area(
+        "이력서 텍스트 (이력서 매칭 탭의 내용이 자동으로 공유됩니다)",
+        key="match_resume_text",
+        height=160,
+        placeholder="보유 기술(Python, SQL, LLM, RAG 등), 주요 프로젝트 경험, 희망 직무를 입력하세요.",
+    )
+
+    st.divider()
+
+    # 2) 대상 공고 소스 선택
+    st.markdown("##### 2. 면접 준비 대상 공고 선택")
+    source_options = ["샘플 공고 (오프라인 테스트)", "Google Sheets 저장 공고"]
+    if st.session_state.match_results:
+        source_options.insert(0, "직전 매칭 결과 공고")
+
+    prep_source = st.radio(
+        "공고 소스",
+        source_options,
+        horizontal=True,
+        key="prep_job_source",
+    )
+
+    candidate_jobs: list[dict] = []
+    match_by_idx: dict[int, dict] = {}
+
+    if prep_source == "직전 매칭 결과 공고":
+        for idx, item in enumerate(st.session_state.match_results or []):
+            job = item.get("job") or {}
+            candidate_jobs.append(job)
+            if isinstance(item.get("match"), dict):
+                match_by_idx[idx] = item["match"]
+        st.caption(f"직전 매칭 결과에서 {len(candidate_jobs)}건의 공고를 불러왔습니다.")
+    elif prep_source == "Google Sheets 저장 공고":
+        c_info, c_ref = st.columns([4, 1])
+        with c_ref:
+            if st.button("시트 새로고침", key="prep_sheet_refresh"):
+                st.session_state.match_sheet_rows = None
+                st.session_state.match_sheet_error = None
+
+        if (
+            st.session_state.match_sheet_rows is None
+            and st.session_state.match_sheet_error is None
+        ):
+            try:
+                with st.spinner("Google Sheets 공고 불러오는 중…"):
+                    st.session_state.match_sheet_rows = service.list_jobs(online=True)
+            except Exception as e:
+                st.session_state.match_sheet_rows = []
+                st.session_state.match_sheet_error = str(e)
+
+        with c_info:
+            if st.session_state.match_sheet_error:
+                st.warning(
+                    f"Google Sheets 연결 실패: {st.session_state.match_sheet_error}\n\n"
+                    "**'샘플 공고 (오프라인 테스트)'**로 오프라인에서 바로 면접 준비를 실행할 수 있습니다."
+                )
+            else:
+                rows = st.session_state.match_sheet_rows or []
+                if rows:
+                    st.caption(f"Google Sheets에서 {len(rows)}건의 공고를 불러왔습니다.")
+                else:
+                    st.info("Google Sheets에 저장된 공고가 없습니다. 샘플 공고 모드를 사용해보세요.")
+        candidate_jobs = st.session_state.match_sheet_rows or []
+    else:
+        candidate_jobs = list(matching_ui.SAMPLE_JOBS)
+        st.caption(f"오프라인 샘플 공고 {len(candidate_jobs)}건을 불러왔습니다.")
+
+    selected_idx: int | None = None
+    if candidate_jobs:
+        labels = []
+        for i, job in enumerate(candidate_jobs):
+            info = matching_ui.extract_job_display_fields(job)
+            score_hint = (
+                f" ({match_by_idx[i]['score']}점)" if i in match_by_idx and "score" in match_by_idx[i] else ""
+            )
+            labels.append(f"{info['company']} · {info['position']}{score_hint}")
+
+        selected_idx = st.selectbox(
+            "대상 공고",
+            options=list(range(len(candidate_jobs))),
+            format_func=lambda i: labels[i],
+            key="prep_selected_job_idx",
+        )
+
+    use_ai = st.toggle(
+        "Gemini AI 심층 면접 질문 보강 (체크 해제 시 오프라인 규칙 기반 $0)",
+        value=False,
+        key="prep_use_ai",
+    )
+    if use_ai and not service.health().get("gemini"):
+        st.caption("⚠️ `GEMINI_API_KEY`가 없어 오프라인 결정적 생성($0)으로 자동 폴백됩니다.")
+
+    if st.button("🎤 면접 준비 가이드 생성", type="primary", key="prep_generate_btn"):
+        if selected_idx is None:
+            st.warning("면접을 준비할 공고를 선택해주세요.")
+        elif not (resume_text or "").strip():
+            st.warning("이력서 텍스트를 입력하거나 '샘플 이력서 채우기'를 눌러주세요.")
+        else:
+            selected_job = candidate_jobs[selected_idx]
+            existing_match = match_by_idx.get(selected_idx)
+            spinner_msg = "Gemini AI로 면접 가이드 생성 중…" if use_ai else "오프라인 면접 가이드 생성 중…"
+            try:
+                with st.spinner(spinner_msg):
+                    st.session_state.interview_prep_result = service.build_interview_prep(
+                        selected_job,
+                        resume_text,
+                        match_result=existing_match,
+                        use_ai=use_ai,
+                    )
+            except Exception as e:
+                st.error(f"면접 가이드 생성 실패: {e}")
+
+    # 3) 생성 결과 렌더링 + Markdown 체크리스트 다운로드
+    prep = st.session_state.interview_prep_result
+    if prep:
+        st.divider()
+        c_title, c_badge = st.columns([4, 2])
+        with c_title:
+            st.markdown(f"### 🎤 {prep['company']} · {prep['position']}")
+        with c_badge:
+            badges = " ".join(
+                [
+                    matching_ui.render_score_badge_html(prep.get("score", 0)),
+                    matching_ui.render_source_badge_html(prep.get("source", "rule")),
+                ]
+            )
+            st.markdown(f"<div style='text-align:right;'>{badges}</div>", unsafe_allow_html=True)
+
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.markdown("**강점 (일치 스킬)**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    prep.get("matched_skills", []), kind="matched", empty_text="직접 일치 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+        with sc2:
+            st.markdown("**보완 포인트 (부족 스킬)**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    prep.get("missing_skills", []), kind="missing", empty_text="핵심 누락 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("#### 💡 핵심 어필 포인트")
+        for point in prep.get("appeal_points", []):
+            st.markdown(f"- {point}")
+
+        st.markdown(f"#### ❓ 예상 면접 질문 ({len(prep.get('questions', []))}개)")
+        for idx, q in enumerate(prep.get("questions", []), start=1):
+            cat = q.get("category", "면접 질문")
+            with st.expander(f"Q{idx}. [{cat}] {q.get('question', '')}", expanded=(idx <= 3)):
+                if q.get("tip"):
+                    st.info(f"💡 답변 팁: {q['tip']}")
+
+        md_checklist = prep.get("markdown_checklist", "")
+        fname = f"interview_prep_{_safe_filename_part(prep.get('company', ''))}.md"
+        st.download_button(
+            "📥 면접 체크리스트 다운로드 (.md)",
+            data=md_checklist.encode("utf-8"),
+            file_name=fname,
+            mime="text/markdown",
+            key="prep_download_md",
+        )
+
+    # 4) 지원 현황 리포트 원클릭 내보내기 (Markdown / CSV)
+    st.divider()
+    st.markdown("##### 3. 📤 지원 현황 리포트 내보내기")
+    if not candidate_jobs:
+        st.caption("내보낼 공고 목록이 없습니다. 위에서 공고 소스를 선택해주세요.")
+    else:
+        st.caption(f"현재 선택된 소스의 공고 {len(candidate_jobs)}건을 Markdown 또는 CSV로 내려받습니다.")
+        md_report = service.export_applications_markdown(candidate_jobs)
+        csv_report = service.export_applications_csv(candidate_jobs)
+        today_tag = date.today().strftime("%Y%m%d")
+
+        ec1, ec2, _ = st.columns([1.8, 1.8, 3])
+        with ec1:
+            st.download_button(
+                "📄 지원 현황 리포트 (.md)",
+                data=md_report.encode("utf-8"),
+                file_name=f"jobmate_applications_{today_tag}.md",
+                mime="text/markdown",
+                key="export_apps_md_btn",
+            )
+        with ec2:
+            st.download_button(
+                "📊 지원 현황 표 (.csv)",
+                data=csv_report.encode("utf-8-sig"),
+                file_name=f"jobmate_applications_{today_tag}.csv",
+                mime="text/csv",
+                key="export_apps_csv_btn",
+            )
+        with st.expander("리포트 미리보기 (Markdown)", expanded=False):
+            st.markdown(md_report)
+
+
+# ---------------------------------------------------------------------------
 # 메인 — 좌측 사이드바: 브랜드(상단) → 메뉴(일반 링크) → 환경 상태(최하단)
 # ---------------------------------------------------------------------------
 _pages = [
@@ -1345,6 +1570,7 @@ _pages = [
     st.Page(_render_notify_tab, title="마감 알림", icon="🔔", url_path="notify"),
     st.Page(_render_status_tab, title="지원상태 변경", icon="✏️", url_path="status"),
     st.Page(_render_matching_tab, title="이력서 매칭", icon="🎯", url_path="matching"),
+    st.Page(_render_interview_prep_tab, title="면접 준비", icon="🎤", url_path="interview-prep"),
 ]
 _nav = st.navigation(_pages, position="hidden")  # 기본 메뉴 숨김 → 아래 page_link로 직접 배치
 
@@ -1358,6 +1584,7 @@ with st.sidebar:
     st.page_link(_pages[1])           # 수집
     st.page_link(_pages[2])           # 목록
     st.page_link(_pages[5])           # 이력서 매칭
+    st.page_link(_pages[6])           # 면접 준비
     st.markdown("**알림 · 관리**")
     st.page_link(_pages[3])           # 마감 알림
     st.page_link(_pages[4])           # 지원상태 변경
