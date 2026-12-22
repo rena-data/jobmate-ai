@@ -655,15 +655,25 @@ def rank_jobs_for_resume(
     resume_text: str,
     rows: list[dict] | None = None,
     *,
-    online: bool = False,
+    online: bool = True,
     use_gemini: bool = False,
     top_k: int | None = None,
 ) -> list[dict]:
     """공고 목록을 이력서 적합도 점수순으로 정렬해 반환.
 
-    rows가 주어지지 않으면 list_jobs(online=online)로 조회한다.
+    rows가 주어지지 않으면 Google Sheets(online=True)에서 전체 공고 본문을 조회한다.
+    로컬 캐시(cache.json)에는 자격요건/주요업무/우대사항이 없으므로
+    rows 없이 online=False를 전달하면 ValueError를 발생시킨다.
     """
-    target_rows = rows if rows is not None else list_jobs(online=online)
+    if rows is None:
+        if not online:
+            raise ValueError(
+                "로컬 캐시에는 주요업무·자격요건·우대사항 필드가 없어 매칭할 수 없습니다. "
+                "완전한 rows를 직접 전달하거나 online=True로 Google Sheets에서 조회하세요."
+            )
+        target_rows = list_jobs(online=True)
+    else:
+        target_rows = rows
     ranked = rank_jobs(
         resume_text,
         target_rows,

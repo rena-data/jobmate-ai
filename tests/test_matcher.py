@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import matcher
@@ -232,3 +234,78 @@ def test_rank_jobs_and_service_wiring():
     assert len(service_ranked) == 1
     assert service_ranked[0]["job"]["company"] == "에이아이랩"
     assert service_ranked[0]["match"]["score"] == single.score
+
+
+def test_extract_skills_with_korean_particles_and_identifier_boundaries():
+    skills = extract_skills("Python을 활용해 SQL과 FastAPI로 백엔드를 개발하고 Docker로 배포했습니다.")
+    assert "Python" in skills
+    assert "SQL" in skills
+    assert "FastAPI" in skills
+    assert "Docker" in skills
+
+    # 영문 식별자 내부 부분 일치는 여전히 방지
+    partial = extract_skills("JavaScript와 mypython, sql_helper, fastapis는 별도 식별자입니다.")
+    assert "JavaScript" in partial
+    assert "Java" not in partial
+    assert "Python" not in partial
+    assert "SQL" not in partial
+    assert "FastAPI" not in partial
+
+
+def test_gemini_preserves_explicit_empty_matched_skills():
+    # 규칙 기반에서는 일치 스킬이 다수 나오지만, Gemini가 명시적으로 빈 리스트를 반환한 경우 보존해야 함
+    empty_matched_json = """{
+      "score": 15,
+      "summary_3lines": ["직무 연관성이 낮습니다.", "직접 일치하는 핵심 스킬이 없습니다.", "보완이 필요합니다."],
+      "matched_skills": [],
+      "missing_skills": ["Kubernetes", "AWS"],
+      "fit_reason": "요구 역량과 직접 일치하는 경험이 없습니다."
+    }"""
+    fake_client = _FakeGeminiClient(response_text=empty_matched_json)
+
+    res = match_job(SAMPLE_RESUME, HIGH_FIT_JOB, use_gemini=True, client=fake_client)
+    assert res.source == "gemini"
+    assert res.score == 15
+    assert res.matched_skills == []
+    assert res.missing_skills == ["Kubernetes", "AWS"]
+
+
+def test_non_tech_empty_skills_neutral_summary_and_fit_reason():
+    job = {
+        "company": "브랜드랩",
+        "position": "브랜드 전략 매니저",
+        "responsibilities": "글로벌 파트너십 제휴 및 브랜드 캠페인 기획",
+        "requirements": "브랜드 전략 수립 경력",
+    }
+    unrelated_resume = "회계 감사 및 세무 신고 결산 실무 3년"
+    low_res = score_job_rule_based(unrelated_resume, job)
+    assert low_res.matched_skills == []
+    assert low_res.missing_skills == []
+    assert all("전반적으로 충족합니다" not in line for line in low_res.summary_3lines)
+    assert "토큰 겹침" in low_res.fit_reason
+    assert f"{low_res.score}점" in low_res.fit_reason
+
+    related_resume = "브랜드 전략 수립, 글로벌 파트너십 제휴 및 캠페인 기획 5년 경력"
+    high_res = score_job_rule_based(related_resume, job)
+    assert high_res.score > low_res.score
+    assert all("전반적으로 충족합니다" not in line for line in high_res.summary_3lines)
+    assert "토큰 겹침" in high_res.fit_reason
+
+
+def test_rank_jobs_for_resume_online_default_and_offline_guard(monkeypatch):
+    # rows=None + online=False는 메타데이터 전용 캐시 오용을 막기 위해 ValueError 발생
+    with pytest.raises(ValueError, match="로컬 캐시"):
+        service.rank_jobs_for_resume(SAMPLE_RESUME, rows=None, online=False)
+
+    # rows=None 기본값은 online=True로 Google Sheets 전체 행을 조회
+    called_with: list[bool] = []
+
+    def _fake_list_jobs(online: bool) -> list[dict]:
+        called_with.append(online)
+        return [LOW_FIT_JOB, HIGH_FIT_JOB]
+
+    monkeypatch.setattr(service, "list_jobs", _fake_list_jobs)
+    ranked = service.rank_jobs_for_resume(SAMPLE_RESUME, top_k=1)
+    assert called_with == [True]
+    assert len(ranked) == 1
+    assert ranked[0]["job"]["company"] == "에이아이랩"

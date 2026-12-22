@@ -16,82 +16,91 @@ from typing import Any
 import config
 from classify import classify_role
 
+_EN_LEFT = r"(?<![A-Za-z0-9_])"
+_EN_RIGHT = r"(?![A-Za-z0-9_])"
+
+
+def _en(pattern: str) -> str:
+    """영문 스킬 패턴에 ASCII 식별자 경계 lookaround 적용 (한국어 조사 결합 허용)."""
+    return rf"{_EN_LEFT}{pattern}{_EN_RIGHT}"
+
+
 # (정규화 스킬명, 매칭 정규식 리스트) — 카탈로그 순서 유지
 SKILL_PATTERNS: list[tuple[str, list[str]]] = [
     # 프로그래밍 언어
-    ("Python", [r"\bpython\b", r"파이썬"]),
-    ("SQL", [r"\bsql\b", r"\bpostgresql\b", r"\bmysql\b", r"\bsqlite\b"]),
-    ("TypeScript", [r"\btypescript\b", r"\bts\b"]),
-    ("JavaScript", [r"\bjavascript\b", r"\bjs\b"]),
-    ("Java", [r"\bjava\b"]),
-    ("Kotlin", [r"\bkotlin\b"]),
-    ("Go", [r"\bgolang\b", r"\bgo\s+언어\b"]),
+    ("Python", [_en(r"python"), r"파이썬"]),
+    ("SQL", [_en(r"sql"), _en(r"postgresql"), _en(r"mysql"), _en(r"sqlite")]),
+    ("TypeScript", [_en(r"typescript"), _en(r"ts")]),
+    ("JavaScript", [_en(r"javascript"), _en(r"js")]),
+    ("Java", [_en(r"java")]),
+    ("Kotlin", [_en(r"kotlin")]),
+    ("Go", [_en(r"golang"), _en(r"go\s+언어")]),
     ("C++", [r"c\+\+"]),
-    ("R", [r"\br\s*언어\b", r"\brstudio\b"]),
-    ("Swift", [r"\bswift\b"]),
+    ("R", [_en(r"r\s*언어"), _en(r"rstudio")]),
+    ("Swift", [_en(r"swift")]),
     # AI / ML / LLM
-    ("LLM", [r"\bllm\b", r"\bllms\b", r"거대\s*언어\s*모델", r"생성형\s*ai", r"generative\s*ai"]),
-    ("RAG", [r"\brag\b", r"검색\s*증강\s*생성"]),
+    ("LLM", [_en(r"llm"), _en(r"llms"), r"거대\s*언어\s*모델", r"생성형\s*ai", r"generative\s*ai"]),
+    ("RAG", [_en(r"rag"), r"검색\s*증강\s*생성"]),
     ("Prompt Engineering", [r"prompt\s*engineer", r"프롬프트\s*엔지니어", r"프롬프트\s*설계", r"프롬프트"]),
-    ("LangChain", [r"\blangchain\b", r"\blanggraph\b"]),
-    ("PyTorch", [r"\bpytorch\b"]),
-    ("TensorFlow", [r"\btensorflow\b"]),
-    ("Scikit-learn", [r"scikit[\s-]?learn", r"\bsklearn\b"]),
-    ("Machine Learning", [r"machine\s*learning", r"머신\s*러닝", r"\bml\b"]),
+    ("LangChain", [_en(r"langchain"), _en(r"langgraph")]),
+    ("PyTorch", [_en(r"pytorch")]),
+    ("TensorFlow", [_en(r"tensorflow")]),
+    ("Scikit-learn", [r"scikit[\s-]?learn", _en(r"sklearn")]),
+    ("Machine Learning", [r"machine\s*learning", r"머신\s*러닝", _en(r"ml")]),
     ("Deep Learning", [r"deep\s*learning", r"딥\s*러닝"]),
-    ("NLP", [r"\bnlp\b", r"자연어\s*처리"]),
-    ("Computer Vision", [r"computer\s*vision", r"컴퓨터\s*비전", r"\bcv\b"]),
-    ("MLOps", [r"\bmlops\b"]),
-    ("OpenAI API", [r"\bopenai\b", r"\bgpt[\s-]?\d"]),
-    ("Gemini API", [r"\bgemini\b"]),
-    ("Hugging Face", [r"hugging\s*face", r"\btransformers\b"]),
+    ("NLP", [_en(r"nlp"), r"자연어\s*처리"]),
+    ("Computer Vision", [r"computer\s*vision", r"컴퓨터\s*비전", _en(r"cv")]),
+    ("MLOps", [_en(r"mlops")]),
+    ("OpenAI API", [_en(r"openai"), rf"{_EN_LEFT}gpt[\s-]?\d"]),
+    ("Gemini API", [_en(r"gemini")]),
+    ("Hugging Face", [r"hugging\s*face", _en(r"transformers")]),
     # 데이터 / 분석
-    ("Pandas", [r"\bpandas\b"]),
-    ("Spark", [r"\bspark\b", r"\bpyspark\b"]),
-    ("Airflow", [r"\bairflow\b"]),
-    ("dbt", [r"\bdbt\b"]),
-    ("BigQuery", [r"\bbigquery\b", r"빅쿼리"]),
-    ("Snowflake", [r"\bsnowflake\b"]),
-    ("Tableau", [r"\btableau\b", r"태블로"]),
+    ("Pandas", [_en(r"pandas")]),
+    ("Spark", [_en(r"spark"), _en(r"pyspark")]),
+    ("Airflow", [_en(r"airflow")]),
+    ("dbt", [_en(r"dbt")]),
+    ("BigQuery", [_en(r"bigquery"), r"빅쿼리"]),
+    ("Snowflake", [_en(r"snowflake")]),
+    ("Tableau", [_en(r"tableau"), r"태블로"]),
     ("Power BI", [r"power\s*bi"]),
-    ("Looker", [r"\blooker\b"]),
+    ("Looker", [_en(r"looker")]),
     ("Data Analysis", [r"data\s*analy", r"데이터\s*분석"]),
     ("A/B Testing", [r"a/b\s*test", r"ab\s*test", r"a/b\s*테스트"]),
-    ("ETL", [r"\betl\b", r"\belt\b", r"데이터\s*파이프라인"]),
-    ("Kafka", [r"\bkafka\b"]),
+    ("ETL", [_en(r"etl"), _en(r"elt"), r"데이터\s*파이프라인"]),
+    ("Kafka", [_en(r"kafka")]),
     # 백엔드 / 프론트엔드 / 앱
-    ("FastAPI", [r"\bfastapi\b"]),
-    ("Django", [r"\bdjango\b"]),
-    ("Flask", [r"\bflask\b"]),
-    ("Spring", [r"\bspring\b", r"spring\s*boot"]),
+    ("FastAPI", [_en(r"fastapi")]),
+    ("Django", [_en(r"django")]),
+    ("Flask", [_en(r"flask")]),
+    ("Spring", [_en(r"spring"), r"spring\s*boot"]),
     ("Node.js", [r"node\.?js"]),
-    ("React", [r"\breact\b"]),
+    ("React", [_en(r"react")]),
     ("Next.js", [r"next\.?js"]),
-    ("Vue", [r"\bvue\.?js\b", r"\bvue\b"]),
-    ("REST API", [r"rest\s*api", r"\brestful\b"]),
-    ("GraphQL", [r"\bgraphql\b"]),
-    ("PostgreSQL", [r"\bpostgresql\b", r"\bpostgres\b"]),
-    ("MySQL", [r"\bmysql\b"]),
-    ("Redis", [r"\bredis\b"]),
-    ("MongoDB", [r"\bmongodb\b"]),
-    ("Streamlit", [r"\bstreamlit\b"]),
+    ("Vue", [_en(r"vue\.?js"), _en(r"vue")]),
+    ("REST API", [r"rest\s*api", _en(r"restful")]),
+    ("GraphQL", [_en(r"graphql")]),
+    ("PostgreSQL", [_en(r"postgresql"), _en(r"postgres")]),
+    ("MySQL", [_en(r"mysql")]),
+    ("Redis", [_en(r"redis")]),
+    ("MongoDB", [_en(r"mongodb")]),
+    ("Streamlit", [_en(r"streamlit")]),
     # 인프라 / DevOps
-    ("Docker", [r"\bdocker\b", r"도커"]),
-    ("Kubernetes", [r"\bkubernetes\b", r"\bk8s\b", r"쿠버네티스"]),
-    ("AWS", [r"\baws\b", r"amazon\s*web\s*services"]),
-    ("GCP", [r"\bgcp\b", r"google\s*cloud"]),
-    ("Azure", [r"\bazure\b"]),
-    ("Terraform", [r"\bterraform\b"]),
-    ("CI/CD", [r"ci/cd", r"github\s*actions", r"\bjenkins\b"]),
-    ("Git", [r"\bgit\b", r"\bgithub\b"]),
-    ("Linux", [r"\blinux\b", r"리눅스"]),
+    ("Docker", [_en(r"docker"), r"도커"]),
+    ("Kubernetes", [_en(r"kubernetes"), _en(r"k8s"), r"쿠버네티스"]),
+    ("AWS", [_en(r"aws"), r"amazon\s*web\s*services"]),
+    ("GCP", [_en(r"gcp"), r"google\s*cloud"]),
+    ("Azure", [_en(r"azure")]),
+    ("Terraform", [_en(r"terraform")]),
+    ("CI/CD", [r"ci/cd", r"github\s*actions", _en(r"jenkins")]),
+    ("Git", [_en(r"git"), _en(r"github")]),
+    ("Linux", [_en(r"linux"), r"리눅스"]),
     # 기획 / 협업 / 자동화
-    ("Product Management", [r"product\s*manage", r"프로덕트\s*매니", r"서비스\s*기획", r"\bprd\b"]),
-    ("AX/Automation", [r"\bax\b", r"업무\s*자동화", r"워크플로우\s*자동화", r"\bn8n\b", r"\bzapier\b"]),
-    ("Figma", [r"\bfigma\b", r"피그마"]),
-    ("Jira", [r"\bjira\b"]),
-    ("Notion", [r"\bnotion\b"]),
-    ("Agile", [r"\bagile\b", r"애자일", r"\bscrum\b", r"스크럼"]),
+    ("Product Management", [r"product\s*manage", r"프로덕트\s*매니", r"서비스\s*기획", _en(r"prd")]),
+    ("AX/Automation", [_en(r"ax"), r"업무\s*자동화", r"워크플로우\s*자동화", _en(r"n8n"), _en(r"zapier")]),
+    ("Figma", [_en(r"figma"), r"피그마"]),
+    ("Jira", [_en(r"jira")]),
+    ("Notion", [_en(r"notion")]),
+    ("Agile", [_en(r"agile"), r"애자일", _en(r"scrum"), r"스크럼"]),
 ]
 
 _STOPWORDS = {
@@ -258,24 +267,30 @@ def score_job_rule_based(resume_text: str, job_post: Any) -> MatchResult:
 
     company_label = job["company"] or "해당 기업"
     position_label = job["position"] or "채용 포지션"
-    matched_preview = ", ".join(matched[:5]) if matched else "직접 일치 스킬 없음"
-    missing_preview = ", ".join(missing[:5]) if missing else "핵심 누락 스킬 없음"
-
     line1 = f"{company_label}의 {position_label} 포지션 (추정 직군: {job_role})."
-    line2 = f"보유 역량 일치({len(matched)}/{len(all_job_skills)}): {matched_preview}."
-    line3 = (
-        f"보완/확인 필요 역량: {missing_preview}."
-        if missing
-        else "공고에 명시된 주요 요구 역량을 전반적으로 충족합니다."
-    )
 
     if all_job_skills:
+        matched_preview = ", ".join(matched[:5]) if matched else "직접 일치 스킬 없음"
+        missing_preview = ", ".join(missing[:5]) if missing else "핵심 누락 스킬 없음"
+        line2 = f"보유 역량 일치({len(matched)}/{len(all_job_skills)}): {matched_preview}."
+        line3 = (
+            f"보완/확인 필요 역량: {missing_preview}."
+            if missing
+            else "공고에 명시된 주요 요구 역량을 전반적으로 충족합니다."
+        )
         fit_reason = (
             f"공고 핵심/우대 스킬 {len(all_job_skills)}개 중 {len(matched)}개가 이력서와 일치합니다"
             f"({'직군 일치 보너스 반영' if role_aligned else '키워드 가중치 기반'})."
         )
     else:
-        fit_reason = "공고 본문 텍스트 키워드 유사도 기반으로 적합도를 산출했습니다."
+        line2 = f"표준 기술 스킬이 감지되지 않아 공고 본문 토큰 겹침으로 평가했습니다(적합도 {score}점)."
+        if score >= 60:
+            line3 = "공고 본문과 이력서 간 공통 키워드 겹침이 비교적 높습니다(세부 요건 직접 확인 권장)."
+        elif score >= 30:
+            line3 = "공고 본문과 이력서 간 일부 공통 키워드가 확인됩니다(세부 요건 직접 확인 권장)."
+        else:
+            line3 = "공고 본문과 이력서 간 공통 키워드 겹침이 낮습니다(세부 요건 직접 확인 권장)."
+        fit_reason = f"인식된 기술 스킬이 없어 공고 본문 토큰 겹침 기반으로 적합도({score}점)를 산출했습니다."
 
     return MatchResult(
         score=score,
@@ -322,10 +337,13 @@ def parse_match_json(raw_text: str) -> dict[str, Any] | None:
     if not isinstance(fit_reason, str):
         fit_reason = str(fit_reason)
 
+    raw_matched = data.get("matched_skills")
+    matched_skills = _as_str_list(raw_matched) if isinstance(raw_matched, list) else None
+
     return {
         "score": _clamp_score(raw_score),
         "summary_3lines": _as_str_list(data.get("summary_3lines"))[:3],
-        "matched_skills": _as_str_list(data.get("matched_skills")),
+        "matched_skills": matched_skills,
         "missing_skills": _as_str_list(data.get("missing_skills")),
         "fit_reason": fit_reason.strip(),
     }
@@ -397,10 +415,15 @@ def match_job(
         if parsed is None:
             return rule_result
 
+        matched_skills = (
+            parsed["matched_skills"]
+            if isinstance(parsed.get("matched_skills"), list)
+            else rule_result.matched_skills
+        )
         return MatchResult(
             score=parsed["score"],
             summary_3lines=parsed["summary_3lines"] or rule_result.summary_3lines,
-            matched_skills=parsed["matched_skills"] or rule_result.matched_skills,
+            matched_skills=matched_skills,
             missing_skills=parsed["missing_skills"],
             fit_reason=parsed["fit_reason"] or rule_result.fit_reason,
             source="gemini",
