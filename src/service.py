@@ -18,6 +18,7 @@ from datetime import date, datetime
 
 import config
 from classify import classify_role
+from matcher import MatchResult, match_job, rank_jobs
 from parsers.base import (
     JobPost,
     DeadlineType,
@@ -635,3 +636,38 @@ def health() -> dict:
         "sheets_id": bool(config.GOOGLE_SHEETS_ID),
         "credentials_file": os.path.exists(config.GOOGLE_SERVICE_ACCOUNT_FILE),
     }
+
+
+# ---------------------------------------------------------------------------
+# 이력서 매칭 (matcher.py 래퍼) — 기존 API 시그니처 변경 없음
+# ---------------------------------------------------------------------------
+def match_job_post(
+    resume_text: str,
+    job_post: dict | JobPost,
+    *,
+    use_gemini: bool = False,
+) -> MatchResult:
+    """단일 공고에 대한 이력서 적합도 평가 (기본 오프라인 규칙 기반, 선택적 Gemini)."""
+    return match_job(resume_text, job_post, use_gemini=use_gemini)
+
+
+def rank_jobs_for_resume(
+    resume_text: str,
+    rows: list[dict] | None = None,
+    *,
+    online: bool = False,
+    use_gemini: bool = False,
+    top_k: int | None = None,
+) -> list[dict]:
+    """공고 목록을 이력서 적합도 점수순으로 정렬해 반환.
+
+    rows가 주어지지 않으면 list_jobs(online=online)로 조회한다.
+    """
+    target_rows = rows if rows is not None else list_jobs(online=online)
+    ranked = rank_jobs(
+        resume_text,
+        target_rows,
+        use_gemini=use_gemini,
+        top_k=top_k,
+    )
+    return [{"job": job, "match": result.to_dict()} for job, result in ranked]

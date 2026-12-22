@@ -1,6 +1,8 @@
 # JobMate AI
 
-채용 공고 URL을 입력하거나 **키워드로 채용 플랫폼을 검색해 신규 공고를 자동 수집**하고, 공고 내용을 자동으로 정리해서 Google Sheets에 저장해주며, 마감 2일 전·지원 후 후속이 없을 때 Slack으로 알려주는 도구입니다.
+[![CI](https://github.com/rena-data/jobmate-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/rena-data/jobmate-ai/actions/workflows/ci.yml)
+
+채용 공고 URL을 입력하거나 **키워드로 채용 플랫폼을 검색해 신규 공고를 자동 수집**하고, 공고 내용을 자동으로 정리해서 Google Sheets에 저장해주며, **이력서 기반 적합도 매칭**과 마감 2일 전·지원 후 후속 Slack 알림까지 제공하는 도구입니다.
 
 ## 이런 분에게 유용합니다
 
@@ -344,6 +346,45 @@ python src/main.py autocollect
 python src/main.py autocollect -k "AI Engineer" -p 잡코리아 -l 5
 ```
 
+## 이력서 기반 적합도 매칭 (신규)
+
+사용자 이력서/프로필(Markdown 또는 일반 텍스트)과 수집한 채용 공고를 비교해 **적합도 점수(0~100)**, **3줄 요약**, **보유 일치 스킬**, **부족 스킬**, **적합도 근거**를 산출합니다.
+
+- **오프라인 규칙 기반 모드 (기본값, $0)**: API 키 없이 스킬 키워드 가중 매칭(필수/주요업무 vs 우대사항)과 직군 일치 보너스로 결정적인 점수를 즉시 계산합니다.
+- **Gemini 구조화 분석 모드 (`use_gemini=True`, 선택)**: Gemini로 구조화된 JSON 매칭 분석을 수행하며, API 키 미설정·쿼터 초과·잘못된 JSON 응답 시 자동으로 규칙 기반 결과로 폴백합니다.
+
+```python
+import service
+
+resume = """
+# AI Engineer
+Python, SQL, LLM, RAG, FastAPI, Docker, Streamlit 기반 자동화/분석 경험
+"""
+
+# 1) 단일 공고 매칭 (오프라인 기본 / use_gemini=True로 Gemini 분석 가능)
+result = service.match_job_post(resume, job_dict, use_gemini=False)
+print(result.score, result.matched_skills, result.missing_skills)
+
+# 2) 여러 공고를 적합도 순으로 랭킹
+ranked = service.rank_jobs_for_resume(resume, rows=job_rows, top_k=5)
+```
+
+## 테스트 및 CI
+
+GitHub Actions(`.github/workflows/ci.yml`)에서 푸시/PR마다 `ruff check .`와 `pytest -q`가 자동 실행됩니다. 로컬에서도 아래 명령어로 동일하게 검증할 수 있습니다.
+
+```bash
+pip install -r requirements.txt pytest ruff
+
+# 린트 검사
+ruff check .
+
+# 단위 테스트 실행 (오프라인 테스트 전체)
+pytest -q
+```
+
+> `tests/test_parsers.py`와 `tests/test_fallback.py`는 실제 채용 사이트·Playwright·Gemini를 호출하는 수동 E2E 스크립트이므로 `pyproject.toml`에서 기본 `pytest` 수집 대상에서 제외되어 있습니다.
+
 ## 매일 자동으로 알림 받기 (선택사항)
 
 매일 아침 자동으로 마감 체크 + 지원 후속 체크를 하고 싶다면 cron을 설정합니다.
@@ -405,14 +446,18 @@ playwright install chromium
 ```
 jobmate-ai/
 ├── README.md            # 이 문서
+├── pyproject.toml       # pytest / ruff 설정
 ├── requirements.txt     # 필요한 라이브러리 목록
+├── .github/workflows/
+│   └── ci.yml           # GitHub Actions CI (ruff + pytest)
 ├── .env                 # API 키 등 비밀 정보 (GitHub 제외)
 ├── credentials.json     # Google 인증 파일 (GitHub 제외)
 ├── src/                 # 앱 소스
 │   ├── app.py           # 웹 화면 (Streamlit)
 │   ├── main.py          # 터미널 프로그램 (인터랙티브 + add/list/notify/status/autocollect)
-│   ├── service.py       # 공통 로직 (웹·터미널 공유) + 대시보드 집계 + 자동 수집 오케스트레이션
+│   ├── service.py       # 공통 로직 (웹·터미널 공유) + 대시보드 집계 + 자동 수집 + 매칭 래퍼
 │   ├── classify.py      # 규칙 기반 직군 분류 (Backend/Data/AI 등)
+│   ├── matcher.py       # 이력서/프로필 기반 적합도 매칭 (규칙 기반 + 선택적 Gemini 폴백) [신규]
 │   ├── config.py        # 설정값 (경로·시크릿·자동 수집 키워드/플랫폼)
 │   ├── sheets.py        # Google Sheets 연동
 │   ├── slack.py         # Slack 알림
@@ -423,18 +468,19 @@ jobmate-ai/
 │   │   ├── jobkorea.py  # 잡코리아 전용 (ld+json + iframe)
 │   │   ├── groupby.py   # 그룹바이 전용 (__NEXT_DATA__ JSON)
 │   │   └── fallback.py  # 기타 사이트 (Gemini AI 자동 추출)
-│   └── searchers/       # 키워드 검색 모듈 (키워드 → 개별 공고 URL 목록) [신규]
+│   └── searchers/       # 키워드 검색 모듈 (키워드 → 개별 공고 URL 목록)
 │       ├── base.py      # 검색기 인터페이스 + URL 추출 순수 함수
 │       ├── wanted.py    # 원티드 검색 (SPA 스크롤)
 │       ├── saramin.py   # 사람인 검색 (headless=False)
 │       └── jobkorea.py  # 잡코리아 검색 (서버 렌더링)
 ├── tests/               # 테스트 스크립트
-│   ├── test_parsers.py           # 전용 파서 테스트
-│   ├── test_fallback.py          # 폴백 파서 테스트
+│   ├── test_parsers.py           # 전용 파서 테스트 (수동 E2E)
+│   ├── test_fallback.py          # 폴백 파서 테스트 (수동 E2E)
 │   ├── test_classify.py          # 직군 분류 테스트
 │   ├── test_dashboard_summary.py # 대시보드 집계(플랫폼/최근/인사이트) 테스트
-│   ├── test_searchers.py         # 검색기 URL 추출 + 파서 계약 테스트 [신규]
-│   └── test_auto_collect.py      # 자동 수집 오케스트레이션 테스트 [신규]
+│   ├── test_searchers.py         # 검색기 URL 추출 + 파서 계약 테스트
+│   ├── test_auto_collect.py      # 자동 수집 오케스트레이션 테스트
+│   └── test_matcher.py           # 이력서 매칭·Gemini JSON 파싱·폴백 테스트 [신규]
 ├── scripts/
 │   ├── cron_notify.sh       # 자동 알림 스크립트 (cron)
 │   └── cron_autocollect.sh  # 키워드 자동 수집 스크립트 (cron, 1일 2회) [신규]
@@ -473,8 +519,7 @@ jobmate-ai/
 - ✅ 키워드 기반 자동 수집 (원티드·사람인·잡코리아 검색 → URL+회사·직무 2단계 중복 제거 → 자동 저장; 웹 UI·CLI·cron, 지원상태 9단계, 마감 알림 재발송) — 완료
 - 키워드 자동 수집 플랫폼 확대 (그룹바이·점핏)
 - 신규 공고 발견 시 Slack 알림 / 키워드·플랫폼 통계 대시보드
-- AI 3줄 요약 / 자동 태깅 (Gemini)
-- 이력서 기반 적합도/추천
+- ✅ AI 3줄 요약 / 이력서 기반 적합도 매칭 (`src/matcher.py` 오프라인 규칙 기반 + 선택적 Gemini 폴백) 및 GitHub Actions CI (`ruff` + `pytest`) — 완료
 - 사람인 대기업 공채 엣지케이스 보강
 - 기업 리뷰 자동 수집
 - JD 기반 자소서 첨삭 AI
