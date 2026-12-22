@@ -75,11 +75,12 @@ DEFAULTS = {
     "autocollect_kw_text": None,  # 키워드 자동 수집 입력 텍스트(세션 유지)
     "autocollect_result": None,   # 직전 자동 수집 결과(AutoCollectResult)
     "cache_clear_confirm": False, # 로컬 캐시 비우기 확인 토글
-    "match_resume_text": "",      # 이력서 매칭 입력 텍스트
+    "shared_resume_text": "",     # 페이지 간 공유되는 비위젯 이력서 텍스트
     "match_uploaded_sig": None,   # 업로드 파일 중복 반영 방지 시그니처
     "match_sheet_rows": None,     # 이력서 매칭용 Google Sheets 공고 캐시
     "match_sheet_error": None,    # 이력서 매칭용 Google Sheets 오류 메시지
     "match_results": None,        # 직전 이력서 매칭 결과 리스트
+    "match_results_resume_text": None,  # 직전 매칭 실행 시 사용된 이력서 텍스트
     "match_results_online": False,  # 직전 매칭 결과가 Google Sheets 소스인지 여부
     "match_status_overrides": {},   # 매칭 카드 원클릭 상태 변경 반영(세션 표시용)
     "interview_prep_result": None,  # 직전 면접 준비 가이드 생성 결과
@@ -1056,7 +1057,7 @@ def _render_match_result_card(rank: int, item: dict, *, online_sheets: bool = Fa
     fit_reason = match.get("fit_reason") or ""
     source = match.get("source") or "rule"
 
-    card_key = info["url"] or f"{rank}:{info['company']}:{info['position']}"
+    card_key = matching_ui.match_card_key(job, rank)
     cur_status = (
         st.session_state.match_status_overrides.get(card_key)
         or str(job.get("상태", "") or job.get("status", "") or "")
@@ -1144,7 +1145,13 @@ def _render_matching_tab() -> None:
         "이력서/프로필을 기준으로 채용 공고의 적합도(0~100점)와 매칭/부족 스킬을 분석합니다."
     )
 
-    # 1) 이력서 입력: 파일 업로드(.md/.txt) 또는 직접 붙여넣기
+    # 1) 이력서 입력: 파일 업로드(.md/.txt) 또는 직접 붙여넣기 (비위젯 공유 키와 동기화)
+    matching_ui.init_widget_from_shared_text(
+        st.session_state,
+        shared_key="shared_resume_text",
+        widget_key="match_resume_input",
+    )
+
     c_up, c_sample = st.columns([4, 1.5])
     with c_up:
         uploaded = st.file_uploader(
@@ -1156,7 +1163,8 @@ def _render_matching_tab() -> None:
         st.write("")
         st.write("")
         if st.button("📝 샘플 이력서 채우기", key="match_fill_sample_resume"):
-            st.session_state.match_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.session_state.shared_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.session_state.match_resume_input = matching_ui.SAMPLE_RESUME_TEXT
             st.rerun()
 
     if uploaded is not None:
@@ -1164,16 +1172,24 @@ def _render_matching_tab() -> None:
         sig = (uploaded.name, hashlib.sha256(raw_bytes).hexdigest())
         if st.session_state.match_uploaded_sig != sig:
             decoded = matching_ui.decode_uploaded_resume(raw_bytes)
-            st.session_state.match_resume_text = decoded
+            st.session_state.shared_resume_text = decoded
+            st.session_state.match_resume_input = decoded
             st.session_state.match_uploaded_sig = sig
             st.toast(f"'{uploaded.name}' 내용을 불러왔습니다.")
 
     resume_text = st.text_area(
         "이력서 / 프로필 텍스트 (직접 붙여넣기 또는 업로드 후 편집 가능)",
-        key="match_resume_text",
+        key="match_resume_input",
+        on_change=matching_ui.sync_shared_text_from_widget,
+        kwargs={
+            "state": st.session_state,
+            "shared_key": "shared_resume_text",
+            "widget_key": "match_resume_input",
+        },
         height=200,
         placeholder="보유 기술(Python, SQL, LLM, RAG 등), 주요 프로젝트 경험, 희망 직무를 입력하세요.",
     )
+    st.session_state.shared_resume_text = resume_text
 
     # 2) 분석 모드 토글 (기본 오프라인 규칙 기반 $0)
     use_gemini = st.toggle(
@@ -1299,6 +1315,7 @@ def _render_matching_tab() -> None:
                         rows=target_rows,
                         use_gemini=use_gemini,
                     )
+                    st.session_state.match_results_resume_text = (resume_text or "").strip()
                     st.session_state.match_results_online = (
                         source_mode == "Google Sheets 공고"
                     )
@@ -1352,21 +1369,35 @@ def _render_interview_prep_tab() -> None:
         "학습 체크리스트 및 지원 현황 리포트를 생성합니다."
     )
 
-    # 1) 이력서 입력 (이력서 매칭 탭과 세션 공유)
+    # 1) 이력서 입력 (비위젯 공유 키를 통해 이력서 매칭 탭과 안전하게 공유)
+    matching_ui.init_widget_from_shared_text(
+        st.session_state,
+        shared_key="shared_resume_text",
+        widget_key="prep_resume_input",
+    )
+
     c_resume_hdr, c_resume_btn = st.columns([4, 1.5])
     with c_resume_hdr:
         st.markdown("##### 1. 이력서 / 프로필")
     with c_resume_btn:
         if st.button("📝 샘플 이력서 채우기", key="prep_fill_sample_resume"):
-            st.session_state.match_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.session_state.shared_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.session_state.prep_resume_input = matching_ui.SAMPLE_RESUME_TEXT
             st.rerun()
 
     resume_text = st.text_area(
         "이력서 텍스트 (이력서 매칭 탭의 내용이 자동으로 공유됩니다)",
-        key="match_resume_text",
+        key="prep_resume_input",
+        on_change=matching_ui.sync_shared_text_from_widget,
+        kwargs={
+            "state": st.session_state,
+            "shared_key": "shared_resume_text",
+            "widget_key": "prep_resume_input",
+        },
         height=160,
         placeholder="보유 기술(Python, SQL, LLM, RAG 등), 주요 프로젝트 경험, 희망 직무를 입력하세요.",
     )
+    st.session_state.shared_resume_text = resume_text
 
     st.divider()
 
@@ -1387,11 +1418,15 @@ def _render_interview_prep_tab() -> None:
     match_by_idx: dict[int, dict] = {}
 
     if prep_source == "직전 매칭 결과 공고":
+        raw_matched_jobs = []
         for idx, item in enumerate(st.session_state.match_results or []):
-            job = item.get("job") or {}
-            candidate_jobs.append(job)
+            raw_matched_jobs.append(item.get("job") or {})
             if isinstance(item.get("match"), dict):
                 match_by_idx[idx] = item["match"]
+        candidate_jobs = matching_ui.apply_status_overrides_to_jobs(
+            raw_matched_jobs,
+            st.session_state.match_status_overrides,
+        )
         st.caption(f"직전 매칭 결과에서 {len(candidate_jobs)}건의 공고를 불러왔습니다.")
     elif prep_source == "Google Sheets 저장 공고":
         c_info, c_ref = st.columns([4, 1])
@@ -1433,8 +1468,13 @@ def _render_interview_prep_tab() -> None:
         labels = []
         for i, job in enumerate(candidate_jobs):
             info = matching_ui.extract_job_display_fields(job)
+            fresh_match = matching_ui.resolve_cached_match_result(
+                match_by_idx.get(i),
+                cached_resume_text=st.session_state.match_results_resume_text,
+                current_resume_text=resume_text,
+            )
             score_hint = (
-                f" ({match_by_idx[i]['score']}점)" if i in match_by_idx and "score" in match_by_idx[i] else ""
+                f" ({fresh_match['score']}점)" if fresh_match and "score" in fresh_match else ""
             )
             labels.append(f"{info['company']} · {info['position']}{score_hint}")
 
@@ -1460,7 +1500,11 @@ def _render_interview_prep_tab() -> None:
             st.warning("이력서 텍스트를 입력하거나 '샘플 이력서 채우기'를 눌러주세요.")
         else:
             selected_job = candidate_jobs[selected_idx]
-            existing_match = match_by_idx.get(selected_idx)
+            existing_match = matching_ui.resolve_cached_match_result(
+                match_by_idx.get(selected_idx),
+                cached_resume_text=st.session_state.match_results_resume_text,
+                current_resume_text=resume_text,
+            )
             spinner_msg = "Gemini AI로 면접 가이드 생성 중…" if use_ai else "오프라인 면접 가이드 생성 중…"
             try:
                 with st.spinner(spinner_msg):
@@ -1534,9 +1578,13 @@ def _render_interview_prep_tab() -> None:
     if not candidate_jobs:
         st.caption("내보낼 공고 목록이 없습니다. 위에서 공고 소스를 선택해주세요.")
     else:
-        st.caption(f"현재 선택된 소스의 공고 {len(candidate_jobs)}건을 Markdown 또는 CSV로 내려받습니다.")
-        md_report = service.export_applications_markdown(candidate_jobs)
-        csv_report = service.export_applications_csv(candidate_jobs)
+        export_jobs = matching_ui.apply_status_overrides_to_jobs(
+            candidate_jobs,
+            st.session_state.match_status_overrides,
+        )
+        st.caption(f"현재 선택된 소스의 공고 {len(export_jobs)}건을 Markdown 또는 CSV로 내려받습니다.")
+        md_report = service.export_applications_markdown(export_jobs)
+        csv_report = service.export_applications_csv(export_jobs)
         today_tag = date.today().strftime("%Y%m%d")
 
         ec1, ec2, _ = st.columns([1.8, 1.8, 3])

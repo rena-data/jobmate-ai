@@ -20,6 +20,7 @@ from interview_prep import (
     generate_interview_prep,
 )
 from matcher import MatchResult, score_job_rule_based
+import matching_ui
 import service
 
 
@@ -305,3 +306,97 @@ def test_service_wrappers_wire_interview_prep_and_exports():
     csv_text = service.export_applications_csv([SAMPLE_JOB_KR, SAMPLE_JOB_EN])
     rows = list(csv.DictReader(io.StringIO(csv_text)))
     assert len(rows) == 2
+
+
+def test_resolve_cached_match_result_recomputes_when_resume_changes():
+    initial_match = score_job_rule_based(SAMPLE_RESUME, SAMPLE_JOB_KR).to_dict()
+
+    # 동일 이력서(앞뒤 공백 차이만 존재) → 캐시 재사용
+    reused = matching_ui.resolve_cached_match_result(
+        initial_match,
+        cached_resume_text=SAMPLE_RESUME.strip(),
+        current_resume_text=f"\n  {SAMPLE_RESUME}  \n",
+    )
+    assert reused == initial_match
+
+    # 이력서에 Kubernetes, AWS를 추가 편집 → 캐시 무효화(None) 후 재계산
+    edited_resume = SAMPLE_RESUME + "\n- 추가 인프라 경험: Kubernetes, AWS EKS 프로덕션 운영"
+    stale = matching_ui.resolve_cached_match_result(
+        initial_match,
+        cached_resume_text=SAMPLE_RESUME.strip(),
+        current_resume_text=edited_resume,
+    )
+    assert stale is None
+
+    recomputed = generate_interview_prep(SAMPLE_JOB_KR, edited_resume, match_result=stale)
+    assert "Kubernetes" in recomputed["matched_skills"]
+    assert "AWS" in recomputed["matched_skills"]
+    assert "Kubernetes" not in recomputed["missing_skills"]
+    assert recomputed["score"] > initial_match["score"]
+
+
+def test_apply_status_overrides_refreshes_exported_md_and_csv():
+    job_with_url = {
+        "회사명": "에이아이랩",
+        "포지션": "AI Engineer",
+        "상태": "interest",
+        "URL": "https://www.wanted.co.kr/wd/12345",
+    }
+    job_without_url = {
+        "company": "수동입력사",
+        "position": "Data Analyst",
+        "status": "interest",
+        "url": "",
+    }
+    overrides = {
+        matching_ui.match_card_key(job_with_url, 1): "applied",
+        matching_ui.match_card_key(job_without_url, 2): "interview",
+    }
+
+    refreshed = matching_ui.apply_status_overrides_to_jobs(
+        [job_with_url, job_without_url], overrides
+    )
+    # 원본 dict는 변경되지 않아야 함
+    assert job_with_url["상태"] == "interest"
+    assert job_without_url["status"] == "interest"
+
+    # 내보내기 MD / CSV 모두 최신 상태 반영
+    md = export_applications_markdown(refreshed)
+    assert "지원완료 1건" in md
+    assert "면접예정 1건" in md
+
+    csv_rows = list(csv.DictReader(io.StringIO(export_applications_csv(refreshed))))
+    assert csv_rows[0]["상태"] == "지원완료"
+    assert csv_rows[1]["상태"] == "면접예정"
+
+
+def test_shared_resume_text_survives_page_widget_cleanup():
+    state: dict[str, object] = {"shared_resume_text": ""}
+
+    # 1) 이력서 매칭 페이지 진입 및 입력
+    matching_ui.init_widget_from_shared_text(
+        state, shared_key="shared_resume_text", widget_key="match_resume_input"
+    )
+    state["match_resume_input"] = "Python, SQL, LLM 실무 3년"
+    matching_ui.sync_shared_text_from_widget(
+        state, shared_key="shared_resume_text", widget_key="match_resume_input"
+    )
+    assert state["shared_resume_text"] == "Python, SQL, LLM 실무 3년"
+
+    # 2) 면접 준비 페이지로 이동 (Streamlit이 이전 페이지 위젯 키를 정리하는 동작 모사)
+    state.pop("match_resume_input")
+    restored = matching_ui.init_widget_from_shared_text(
+        state, shared_key="shared_resume_text", widget_key="prep_resume_input"
+    )
+    assert restored == "Python, SQL, LLM 실무 3년"
+
+    # 3) 면접 준비 페이지에서 수정 후 다시 이력서 매칭 페이지로 복귀
+    state["prep_resume_input"] = "Python, SQL, LLM, Kubernetes 실무 4년"
+    matching_ui.sync_shared_text_from_widget(
+        state, shared_key="shared_resume_text", widget_key="prep_resume_input"
+    )
+    state.pop("prep_resume_input")
+    restored_back = matching_ui.init_widget_from_shared_text(
+        state, shared_key="shared_resume_text", widget_key="match_resume_input"
+    )
+    assert restored_back == "Python, SQL, LLM, Kubernetes 실무 4년"
