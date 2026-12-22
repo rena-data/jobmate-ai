@@ -18,6 +18,7 @@ from datetime import date, datetime
 
 import config
 from classify import classify_role
+from matcher import MatchResult, match_job, rank_jobs
 from parsers.base import (
     JobPost,
     DeadlineType,
@@ -635,3 +636,48 @@ def health() -> dict:
         "sheets_id": bool(config.GOOGLE_SHEETS_ID),
         "credentials_file": os.path.exists(config.GOOGLE_SERVICE_ACCOUNT_FILE),
     }
+
+
+# ---------------------------------------------------------------------------
+# 이력서 매칭 (matcher.py 래퍼) — 기존 API 시그니처 변경 없음
+# ---------------------------------------------------------------------------
+def match_job_post(
+    resume_text: str,
+    job_post: dict | JobPost,
+    *,
+    use_gemini: bool = False,
+) -> MatchResult:
+    """단일 공고에 대한 이력서 적합도 평가 (기본 오프라인 규칙 기반, 선택적 Gemini)."""
+    return match_job(resume_text, job_post, use_gemini=use_gemini)
+
+
+def rank_jobs_for_resume(
+    resume_text: str,
+    rows: list[dict] | None = None,
+    *,
+    online: bool = True,
+    use_gemini: bool = False,
+    top_k: int | None = None,
+) -> list[dict]:
+    """공고 목록을 이력서 적합도 점수순으로 정렬해 반환.
+
+    rows가 주어지지 않으면 Google Sheets(online=True)에서 전체 공고 본문을 조회한다.
+    로컬 캐시(cache.json)에는 자격요건/주요업무/우대사항이 없으므로
+    rows 없이 online=False를 전달하면 ValueError를 발생시킨다.
+    """
+    if rows is None:
+        if not online:
+            raise ValueError(
+                "로컬 캐시에는 주요업무·자격요건·우대사항 필드가 없어 매칭할 수 없습니다. "
+                "완전한 rows를 직접 전달하거나 online=True로 Google Sheets에서 조회하세요."
+            )
+        target_rows = list_jobs(online=True)
+    else:
+        target_rows = rows
+    ranked = rank_jobs(
+        resume_text,
+        target_rows,
+        use_gemini=use_gemini,
+        top_k=top_k,
+    )
+    return [{"job": job, "match": result.to_dict()} for job, result in ranked]
