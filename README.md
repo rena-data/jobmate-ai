@@ -1,8 +1,18 @@
 # JobMate AI
 
 [![CI](https://github.com/rena-data/jobmate-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/rena-data/jobmate-ai/actions/workflows/ci.yml)
+[![Weekly Parser Healthcheck](https://github.com/rena-data/jobmate-ai/actions/workflows/parser-health.yml/badge.svg)](https://github.com/rena-data/jobmate-ai/actions/workflows/parser-health.yml)
 
-채용 공고 URL을 입력하거나 **키워드로 채용 플랫폼을 검색해 신규 공고를 자동 수집**하고, 공고 내용을 자동으로 정리해서 Google Sheets에 저장해주며, **이력서 기반 적합도 매칭**과 마감 2일 전·지원 후 후속 Slack 알림까지 제공하는 도구입니다.
+채용 공고 URL을 입력하거나 **키워드로 채용 플랫폼을 검색해 신규 공고를 자동 수집**하고 Google Sheets에 저장하며, **이력서 적합도 매칭·A/B 버전 비교**, **맞춤형 면접 준비 가이드 & 지원 현황 내보내기**, **5단계 칸반 보드**, **Slack 마감(D-2)·후속 알림 및 주간 다이제스트**까지 한곳에서 제공하는 개인용 채용 관리 워크스페이스입니다.
+
+## 핵심 기능 한눈에 보기
+
+- **멀티 사이트 전용 파서 & 자동 수집**: 원티드·사람인·잡코리아(`ld+json` + iframe)·그룹바이(`__NEXT_DATA__`) 전용 파서 + 기타 사이트 Gemini 폴백 + 키워드 자동 수집(2단계 중복 제거) + Google Sheets 자동 저장 + 주간 라이브 파서 헬스체크(`.github/workflows/parser-health.yml`)
+- **이력서 매칭 엔진 (`src/matcher.py`)**: API 키 없이 즉시 계산하는 오프라인 가중 스킬 스코어링($0) + 선택적 Gemini 구조화 매칭 + 동일 공고 대상 **이력서 A/B 버전 비교**(`compare_resumes_for_job`)
+- **면접 준비 & 지원 현황 내보내기 (`src/interview_prep.py`)**: 맞춤형 예상 질문 5~8개, 핵심 어필 전략, 인터랙티브 준비 진행률 바, Markdown 체크리스트 다운로드 및 수식 인젝션 방어(CSV formula-safe) 지원 현황 내보내기(.csv/.md)
+- **주간 지원 현황 다이제스트 (`src/weekly_digest.py`)**: 활성 지원 건수·상태별 분포·D-3 마감 임박 공고를 Slack Block Kit 페이로드 및 Markdown 요약으로 자동 포매팅
+- **Streamlit 웹 워크스페이스 (`src/app.py`, `src/matching_ui.py`)**: 5컬럼 칸반 보드(관심·지원·서류·면접·최종), D-1/D-3 긴급 색상 배지, 부족 스킬 TOP 5 차트, 매칭 카드 원클릭 상태 변경, 페이지 간 공유 이력서 상태
+- **품질 보증**: `pytest` **58 passed**, `ruff` **0 errors**, GitHub Actions CI + 주간 라이브 파서 헬스체크 자동화
 
 ## 이런 분에게 유용합니다
 
@@ -211,17 +221,19 @@ streamlit run src/app.py
 
 실행하면 자동으로 브라우저에 화면이 열립니다 (안 열리면 터미널에 표시되는 `http://localhost:8501` 주소를 직접 열어주세요).
 
-좌측 **사이드바 메뉴**는 4개 그룹으로 구성됩니다 (테마: 네이비 사이드바 + 라이트 본문):
+좌측 **사이드바 메뉴**는 7개 페이지(대시보드 · 채용공고 4개 · 알림/관리 2개)로 구성됩니다 (테마: 네이비 사이드바 + 라이트 본문):
 
 | 메뉴 | 동작 |
 |------|------|
-| **대시보드** | KPI 4개(총 수집·신규·마감 임박 D-7·상시채용) + 플랫폼별 수집 현황 + 직군별/상태별(지원) 분포 + 최근 수집 공고(상태 배지·⭐관심·📋상세) + 마감 임박(D-day 색상) + AI 인사이트 |
+| **대시보드** | KPI 4개(총 수집·신규·마감 임박 D-7·상시채용) + 플랫폼별 수집 현황 + 직군별/상태별(지원) 분포 + 최근 수집 공고(상태 배지·⭐관심·📋상세) + 마감 임박(D-1/D-3 긴급 색상 강조) + AI 인사이트 |
 | **채용공고 › 수집** | URL을 붙여넣고 `수집` → 미리보기 확인·수정 → `저장`. 하단에 **🔍 키워드 자동 수집** 섹션(키워드 입력 → 검색 → 신규만 자동 저장 + 키워드 저장) |
-| **채용공고 › 목록** | 저장된 공고 보기 (로컬 캐시 / Google Sheets). 행 클릭 시 **상세 보기 + 상태·메모 편집**. 수집방식/검색키워드 컬럼 표시, 로컬 캐시 소스에선 **캐시 비우기** 가능 |
-| **알림·관리 › 마감 임박** | 마감 임박 공고 조회 → `Slack으로 발송` (발송 이력과 무관하게 **다시 발송 가능**) |
-| **알림·관리 › 지원상태 변경** | 공고 선택 → 상태 변경 (관심공고/지원완료/서류탈락/서류합격/면접예정/면접탈락/최종합격/불합격/보류 — 9단계) |
+| **채용공고 › 목록** | **테이블 보기 / 5컬럼 칸반 보드 보기**(관심·지원·서류·면접·최종) 전환, **D-1(🔴 긴급) / D-3(🟠 임박) 색상 배지**, 행·카드 클릭 시 **상세 보기 + 상태·메모 편집**, 수집방식/검색키워드 컬럼 표시, 로컬 캐시 비우기 |
+| **채용공고 › 이력서 매칭** | `.md`/`.txt` 업로드 또는 텍스트 입력(면접 준비 탭과 자동 공유) → 오프라인($0) / Gemini AI 매칭 실행 → **부족 스킬 TOP 5 차트** + 매칭 카드 **원클릭 상태 변경**(⭐관심·📨지원완료) + **⚖️ 이력서 A/B 비교** expander |
+| **채용공고 › 면접 준비** | 공유 이력서 + 직전 매칭 결과/Sheets/샘플 공고 선택 → 맞춤형 **예상 질문 5~8개 & 답변 팁**, **인터랙티브 연습 체크박스·진행률 바**, 어필 전략, `.md` 체크리스트 다운로드 + **지원 현황 리포트(.md / 수식 안전 .csv) 내보내기** |
+| **알림 · 관리 › 마감 알림** | D-1/D-3 긴급도 칩 & 색상 표로 마감 임박 공고 조회 → `Slack으로 발송`(재발송 가능) + 지원 후 7일+ 후속 리마인더 발송 |
+| **알림 · 관리 › 지원상태 변경** | 공고 선택 → 상태 변경 (관심공고/지원완료/서류탈락/서류합격/면접예정/면접탈락/최종합격/불합격/보류 — 9단계) |
 
-사이드바 **하단**에서 API 키·인증 파일 설정 상태(환경 상태)를 한눈에 확인할 수 있습니다. 직군 분류(Backend/Data/AI 등)와 플랫폼별 현황·인사이트는 모두 규칙 기반 실집계로 자동 계산됩니다.
+사이드바 **하단**에서 API 키·인증 파일 설정 상태(환경 상태)를 한눈에 확인할 수 있습니다. 이력서 텍스트는 비위젯 공유 상태(`shared_resume_text`)로 관리되어 **이력서 매칭 ↔ 면접 준비** 페이지 전환 시에도 입력 내용이 유지됩니다. 직군 분류(Backend/Data/AI 등)와 플랫폼별 현황·인사이트는 모두 규칙 기반 실집계로 자동 계산됩니다.
 
 > 수집할 때 크롤링용 브라우저 창이 잠깐 떴다 닫힙니다 (봇 차단 회피를 위한 정상 동작입니다).
 > 종료하려면 터미널에서 `Ctrl + C`를 누릅니다.
@@ -346,40 +358,90 @@ python src/main.py autocollect
 python src/main.py autocollect -k "AI Engineer" -p 잡코리아 -l 5
 ```
 
-## 이력서 기반 적합도 매칭 (신규)
+## 이력서 기반 적합도 매칭 & A/B 비교 (`src/matcher.py`)
 
 사용자 이력서/프로필(Markdown 또는 일반 텍스트)과 수집한 채용 공고를 비교해 **적합도 점수(0~100)**, **3줄 요약**, **보유 일치 스킬**, **부족 스킬**, **적합도 근거**를 산출합니다.
 
-- **오프라인 규칙 기반 모드 (기본값, $0)**: API 키 없이 스킬 키워드 가중 매칭(필수/주요업무 vs 우대사항)과 직군 일치 보너스로 결정적인 점수를 즉시 계산합니다.
+- **오프라인 규칙 기반 모드 (기본값, $0)**: API 키 없이 스킬 키워드 가중 매칭(필수/주요업무 1.0 vs 우대사항 0.5)과 직군 일치 보너스(최대 +10점)로 결정적인 점수를 즉시 계산합니다.
 - **Gemini 구조화 분석 모드 (`use_gemini=True`, 선택)**: Gemini로 구조화된 JSON 매칭 분석을 수행하며, API 키 미설정·쿼터 초과·잘못된 JSON 응답 시 자동으로 규칙 기반 결과로 폴백합니다.
+- **이력서 A/B 버전 비교 (`compare_resumes_for_job`)**: 동일 공고 1건에 대해 두 이력서 버전(A/B)의 점수(`score_a`, `score_b`), 점수 차이(`delta`), 우세 버전(`winner`), 공통/고유 일치 스킬, 보강 추천 요약을 산출합니다. 두 버전의 평가 백엔드가 엇갈릴 경우(예: 한쪽만 폴백) 자동으로 오프라인 규칙 기반으로 정렬해 공정하게 비교합니다.
 
 ```python
 import service
 
-resume = """
-# AI Engineer
+resume_a = """
+# AI Engineer (초안 A)
 Python, SQL, LLM, RAG, FastAPI, Docker, Streamlit 기반 자동화/분석 경험
+"""
+resume_b = """
+# AI Engineer (초안 B)
+Python, SQL, LLM, RAG, Prompt Engineering, FastAPI, Kubernetes, Gemini API 경험
 """
 
 # 1) 단일 공고 매칭 (오프라인 기본 / use_gemini=True로 Gemini 분석 가능)
-result = service.match_job_post(resume, job_dict, use_gemini=False)
+result = service.match_job_post(resume_a, job_dict, use_gemini=False)
 print(result.score, result.matched_skills, result.missing_skills)
 
 # 2) 여러 공고를 적합도 순으로 랭킹
-ranked = service.rank_jobs_for_resume(resume, rows=job_rows, top_k=5)
+ranked = service.rank_jobs_for_resume(resume_a, rows=job_rows, top_k=5)
+
+# 3) 동일 공고 대상 이력서 A/B 버전 비교
+ab = service.compare_resumes_for_job(
+    job_dict, resume_a, resume_b, label_a="초안 A", label_b="초안 B"
+)
+print(ab["winner_label"], ab["score_a"], ab["score_b"], ab["delta"], ab["recommendation"])
+```
+
+## 면접 준비 가이드 & 지원 현황 내보내기 (`src/interview_prep.py`)
+
+저장된 공고와 이력서(또는 직전 매칭 결과)를 바탕으로 면접 준비 자료와 지원 현황 리포트를 생성합니다.
+
+- **맞춤형 면접 준비 (`build_interview_prep`)**: 일치 스킬 기반 기술 심층 질문, 부족 스킬 보완 질문, 직무·기업 적합도 질문을 균형 있게 구성한 **5~8개 예상 질문과 답변 팁**, **3~5개 핵심 어필 전략**, 다운로드용 **Markdown 체크리스트**를 생성합니다. 오프라인 결정적 생성($0)이 기본이며 `use_ai=True`로 Gemini 보강(오류 시 자동 폴백)을 선택할 수 있습니다.
+- **Streamlit 인터랙티브 진행률 바**: 웹 UI의 `면접 준비` 탭에서 질문별 연습 완료 체크박스를 토글하면 실시간 진행률 바(`done/total`, `%`)가 갱신됩니다.
+- **지원 현황 리포트 내보내기 (`export_applications_markdown`, `export_applications_csv`)**: 공고 목록과 상태 분포를 깔끔한 Markdown 표 또는 CSV로 내보냅니다. CSV 내보내기 시 선행 `=`, `+`, `-`, `@`, `\t`, `\r` 문자를 안전하게 이스케이프해 **스프레드시트 수식 인젝션(Formula Injection)을 방어**합니다.
+
+```python
+import service
+
+prep = service.build_interview_prep(job_dict, resume_a, use_ai=False)
+print(len(prep["questions"]), prep["appeal_points"])
+
+md_report = service.export_applications_markdown(job_rows)
+csv_report = service.export_applications_csv(job_rows)
+```
+
+## 주간 지원 현황 다이제스트 (`src/weekly_digest.py`)
+
+네트워크 호출 없는 순수 함수(`build_weekly_digest`)로 전체 공고 목록을 집계해 **활성 지원 건수**, **상태별 분포**, **D-3 이내 마감 임박 공고(🔴 D-1 긴급 / 🟠 D-3 임박)**를 요약합니다.
+
+- **Slack Block Kit 페이로드 (`slack_blocks`, `slack_payload`)**: 헤더·요약·상태별 현황·마감 임박 섹션으로 구성되며, Slack section mrkdwn 3,000자 제한을 넘지 않도록 안전하게 절단(`... 외 N건`)합니다.
+- **Markdown 요약 (`markdown`)**: 주간 회고 노트나 노션/슬랙 공유용 Markdown 문서를 동시에 생성합니다.
+
+```python
+import service
+
+digest = service.build_weekly_digest(job_rows, urgent_days=3)
+print(digest["total_active"], len(digest["upcoming_deadlines"]))
+print(digest["markdown"])
+# Slack Webhook 전송용 Block Kit 페이로드: digest["slack_payload"]
 ```
 
 ## 테스트 및 CI
 
-GitHub Actions(`.github/workflows/ci.yml`)에서 푸시/PR마다 `ruff check .`와 `pytest -q`가 자동 실행됩니다. 로컬에서도 아래 명령어로 동일하게 검증할 수 있습니다.
+GitHub Actions에서 두 가지 워크플로우가 자동 실행됩니다.
+
+- **CI (`.github/workflows/ci.yml`)**: `main` / `feat/**` 푸시 및 `main` 대상 PR마다 Python 3.11 환경에서 `ruff check .`(**0 errors**)와 `pytest -q`(**58 passed**)를 자동 검증합니다.
+- **주간 라이브 파서 헬스체크 (`.github/workflows/parser-health.yml`)**: 매주 월요일 `00:00 UTC (KST 09:00)` 자동 실행(및 수동 `workflow_dispatch` 지원)으로 단위 테스트 전체와 원티드 라이브 검색·파서 스모크 체크를 수행해 채용 사이트 DOM/API 변경을 조기에 감지합니다.
+
+로컬에서도 아래 명령어로 동일하게 검증할 수 있습니다.
 
 ```bash
 pip install -r requirements.txt pytest ruff
 
-# 린트 검사
+# 린트 검사 (0 errors)
 ruff check .
 
-# 단위 테스트 실행 (오프라인 테스트 전체)
+# 단위 테스트 실행 (오프라인 테스트 전체 — 58 passed)
 pytest -q
 ```
 
@@ -449,15 +511,19 @@ jobmate-ai/
 ├── pyproject.toml       # pytest / ruff 설정
 ├── requirements.txt     # 필요한 라이브러리 목록
 ├── .github/workflows/
-│   └── ci.yml           # GitHub Actions CI (ruff + pytest)
+│   ├── ci.yml                  # GitHub Actions CI (ruff + pytest)
+│   └── parser-health.yml       # 주간 라이브 파서 헬스체크 (cron + 수동)
 ├── .env                 # API 키 등 비밀 정보 (GitHub 제외)
 ├── credentials.json     # Google 인증 파일 (GitHub 제외)
 ├── src/                 # 앱 소스
-│   ├── app.py           # 웹 화면 (Streamlit)
+│   ├── app.py           # 웹 화면 (Streamlit — 대시보드·수집·목록/칸반·매칭/A/B·면접준비·알림·상태)
 │   ├── main.py          # 터미널 프로그램 (인터랙티브 + add/list/notify/status/autocollect)
-│   ├── service.py       # 공통 로직 (웹·터미널 공유) + 대시보드 집계 + 자동 수집 + 매칭 래퍼
+│   ├── service.py       # 공통 로직 (웹·터미널 공유) + 대시보드 집계 + 자동 수집 + 매칭/면접/다이제스트 래퍼
 │   ├── classify.py      # 규칙 기반 직군 분류 (Backend/Data/AI 등)
-│   ├── matcher.py       # 이력서/프로필 기반 적합도 매칭 (규칙 기반 + 선택적 Gemini 폴백) [신규]
+│   ├── matcher.py       # 이력서 적합도 매칭(규칙 기반 $0 + 선택적 Gemini) + 이력서 A/B 비교
+│   ├── matching_ui.py   # Streamlit UI 순수 헬퍼 (배지·부족스킬 TOP 5·칸반 그룹핑·D-1/D-3 배지·진행률·공유상태)
+│   ├── interview_prep.py # 맞춤형 면접 준비 가이드(5~8 질문·어필 전략·MD 체크리스트) + 수식 안전 CSV/MD 내보내기
+│   ├── weekly_digest.py # 주간 지원 현황 다이제스트 포매터 (Slack Block Kit + Markdown)
 │   ├── config.py        # 설정값 (경로·시크릿·자동 수집 키워드/플랫폼)
 │   ├── sheets.py        # Google Sheets 연동
 │   ├── slack.py         # Slack 알림
@@ -473,17 +539,20 @@ jobmate-ai/
 │       ├── wanted.py    # 원티드 검색 (SPA 스크롤)
 │       ├── saramin.py   # 사람인 검색 (headless=False)
 │       └── jobkorea.py  # 잡코리아 검색 (서버 렌더링)
-├── tests/               # 테스트 스크립트
+├── tests/               # 테스트 스크립트 (단위 테스트 58 passed)
 │   ├── test_parsers.py           # 전용 파서 테스트 (수동 E2E)
 │   ├── test_fallback.py          # 폴백 파서 테스트 (수동 E2E)
 │   ├── test_classify.py          # 직군 분류 테스트
 │   ├── test_dashboard_summary.py # 대시보드 집계(플랫폼/최근/인사이트) 테스트
 │   ├── test_searchers.py         # 검색기 URL 추출 + 파서 계약 테스트
 │   ├── test_auto_collect.py      # 자동 수집 오케스트레이션 테스트
-│   └── test_matcher.py           # 이력서 매칭·Gemini JSON 파싱·폴백 테스트 [신규]
+│   ├── test_matcher.py           # 이력서 매칭·Gemini JSON 파싱·폴백 테스트
+│   ├── test_app_helpers.py       # UI 헬퍼(배지·부족스킬 TOP 5·칸반·D-1/D-3·공유상태) 테스트
+│   ├── test_interview_prep.py    # 면접 준비 가이드·진행률·수식 안전 CSV/MD 내보내기 테스트
+│   └── test_ab_and_digest.py     # 이력서 A/B 비교 + 주간 지원 다이제스트(Block Kit/MD) 테스트
 ├── scripts/
 │   ├── cron_notify.sh       # 자동 알림 스크립트 (cron)
-│   └── cron_autocollect.sh  # 키워드 자동 수집 스크립트 (cron, 1일 2회) [신규]
+│   └── cron_autocollect.sh  # 키워드 자동 수집 스크립트 (cron, 1일 2회)
 ├── data/                # 런타임 (GitHub 제외)
 │   ├── cache.json       # 중복 방지용 캐시
 │   └── jobmate.log      # 실행 로그
@@ -515,11 +584,15 @@ jobmate-ai/
 # 고도화 로드맵
 
 - ✅ 로컬 웹 대시보드 (Streamlit) — 완료
-- ✅ 대시보드 워크스페이스 재구성 (플랫폼 현황·최근 공고·상태 7단계 파이프라인·공고 상세 모달·개인 메모·D-day 색상·AI 인사이트) — 완료
+- ✅ 대시보드 워크스페이스 재구성 (플랫폼 현황·최근 공고·상태 파이프라인·공고 상세 모달·개인 메모·D-day 색상·AI 인사이트) — 완료
 - ✅ 키워드 기반 자동 수집 (원티드·사람인·잡코리아 검색 → URL+회사·직무 2단계 중복 제거 → 자동 저장; 웹 UI·CLI·cron, 지원상태 9단계, 마감 알림 재발송) — 완료
+- ✅ AI 3줄 요약 / 이력서 기반 적합도 매칭 (`src/matcher.py` 오프라인 규칙 기반 $0 + 선택적 Gemini 폴백) 및 **이력서 A/B 버전 비교** (`compare_resumes_for_job`) — 완료
+- ✅ Streamlit 워크스페이스 고도화 (5컬럼 칸반 보드 · D-1/D-3 긴급 색상 배지 · 부족 스킬 TOP 5 차트 · 매칭 카드 원클릭 상태 변경 · 페이지 간 공유 이력서 상태) — 완료
+- ✅ 맞춤형 면접 준비 가이드 (`src/interview_prep.py` 5~8개 질문·어필 전략·인터랙티브 진행률 바·MD 체크리스트) & 수식 안전 CSV/MD 지원 현황 내보내기 — 완료
+- ✅ 주간 지원 현황 다이제스트 (`src/weekly_digest.py` Slack Block Kit + Markdown) — 완료
+- ✅ GitHub Actions CI (`ruff` 0 errors + `pytest` 58 passed) 및 주간 라이브 파서 헬스체크 워크플로우 — 완료
 - 키워드 자동 수집 플랫폼 확대 (그룹바이·점핏)
-- 신규 공고 발견 시 Slack 알림 / 키워드·플랫폼 통계 대시보드
-- ✅ AI 3줄 요약 / 이력서 기반 적합도 매칭 (`src/matcher.py` 오프라인 규칙 기반 + 선택적 Gemini 폴백) 및 GitHub Actions CI (`ruff` + `pytest`) — 완료
+- 주간 다이제스트 자동 발송(cron/Slack 연동) 및 신규 공고 실시간 Slack 알림
 - 사람인 대기업 공채 엣지케이스 보강
 - 기업 리뷰 자동 수집
 - JD 기반 자소서 첨삭 AI
