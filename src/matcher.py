@@ -461,3 +461,177 @@ def rank_jobs(
     if top_k is not None:
         return scored[: max(0, top_k)]
     return scored
+
+
+def _unique_skills(primary: list[str], other: list[str]) -> list[str]:
+    """primary에만 존재하고 other에는 없는 스킬을 순서 보존해 반환 (대소문자 무시)."""
+    other_keys = {s.casefold() for s in other}
+    seen: set[str] = set()
+    unique: list[str] = []
+    for skill in primary:
+        key = skill.casefold()
+        if key not in other_keys and key not in seen:
+            seen.add(key)
+            unique.append(skill)
+    return unique
+
+
+def _shared_skills(skills_a: list[str], skills_b: list[str]) -> list[str]:
+    """두 목록 모두에 존재하는 스킬을 skills_a 순서대로 반환 (대소문자 무시)."""
+    b_keys = {s.casefold() for s in skills_b}
+    seen: set[str] = set()
+    shared: list[str] = []
+    for skill in skills_a:
+        key = skill.casefold()
+        if key in b_keys and key not in seen:
+            seen.add(key)
+            shared.append(skill)
+    return shared
+
+
+def compare_resumes_for_job(
+    job: dict[str, Any] | Any,
+    resume_a: str,
+    resume_b: str,
+    label_a: str = "이력서 A",
+    label_b: str = "이력서 B",
+    *,
+    use_gemini: bool = False,
+    api_key: str | None = None,
+    model: str = "gemini-2.0-flash",
+    client: Any = None,
+) -> dict[str, Any]:
+    """동일 채용 공고에 대해 두 이력서 버전(A/B)의 적합도를 비교 분석한다.
+
+    반환 dict에는 양쪽 점수(`score_a`, `score_b`), 점수 차이(`delta = score_b - score_a`),
+    우세 버전(`winner`: `"A" | "B" | "tie"`), 버전별 고유 일치 스킬, 추천 요약이 포함된다.
+    """
+    resolved_label_a = (label_a or "").strip() or "이력서 A"
+    resolved_label_b = (label_b or "").strip() or "이력서 B"
+    job_norm = _normalize_job_post(job)
+
+    res_a = match_job(
+        resume_a,
+        job,
+        use_gemini=use_gemini,
+        api_key=api_key,
+        model=model,
+        client=client,
+    )
+    res_b = match_job(
+        resume_b,
+        job,
+        use_gemini=use_gemini,
+        api_key=api_key,
+        model=model,
+        client=client,
+    )
+
+    # 두 버전이 서로 다른 백엔드(예: 하나는 gemini, 다른 하나는 rule 폴백)로 평가되면
+    # 점수 척도 왜곡을 막기 위해 양쪽 모두 오프라인 규칙 기반으로 정렬해 동일 기준으로 비교한다.
+    backend_aligned = False
+    if res_a.source != res_b.source:
+        res_a = score_job_rule_based(resume_a, job)
+        res_b = score_job_rule_based(resume_b, job)
+        backend_aligned = True
+
+    score_a = res_a.score
+    score_b = res_b.score
+    delta = score_b - score_a
+    abs_delta = abs(delta)
+
+    if score_a > score_b:
+        winner = "A"
+        winner_label = resolved_label_a
+    elif score_b > score_a:
+        winner = "B"
+        winner_label = resolved_label_b
+    else:
+        winner = "tie"
+        winner_label = "동점"
+
+    shared_matched = _shared_skills(res_a.matched_skills, res_b.matched_skills)
+    unique_matched_a = _unique_skills(res_a.matched_skills, res_b.matched_skills)
+    unique_matched_b = _unique_skills(res_b.matched_skills, res_a.matched_skills)
+
+    company = job_norm["company"] or "(회사 미상)"
+    position = job_norm["position"] or "(포지션 미상)"
+
+    if winner == "A":
+        rec_parts = [
+            f"'{resolved_label_a}'이(가) '{resolved_label_b}'보다 {abs_delta}점 더 적합합니다 "
+            f"({score_a}점 vs {score_b}점)."
+        ]
+        if unique_matched_a:
+            rec_parts.append(f"우세 강점 스킬: {', '.join(unique_matched_a[:5])}.")
+        if unique_matched_b:
+            rec_parts.append(
+                f"'{resolved_label_b}'에만 있는 {', '.join(unique_matched_b[:3])} 역량을 "
+                f"'{resolved_label_a}'에 보강하면 적합도를 더 높일 수 있습니다."
+            )
+    elif winner == "B":
+        rec_parts = [
+            f"'{resolved_label_b}'이(가) '{resolved_label_a}'보다 {abs_delta}점 더 적합합니다 "
+            f"({score_b}점 vs {score_a}점)."
+        ]
+        if unique_matched_b:
+            rec_parts.append(f"우세 강점 스킬: {', '.join(unique_matched_b[:5])}.")
+        if unique_matched_a:
+            rec_parts.append(
+                f"'{resolved_label_a}'에만 있는 {', '.join(unique_matched_a[:3])} 역량을 "
+                f"'{resolved_label_b}'에 보강하면 적합도를 더 높일 수 있습니다."
+            )
+    else:
+        rec_parts = [
+            f"두 버전 모두 {score_a}점으로 동일한 적합도를 보입니다."
+        ]
+        if unique_matched_a or unique_matched_b:
+            diff_notes = []
+            if unique_matched_a:
+                diff_notes.append(f"{resolved_label_a} 고유: {', '.join(unique_matched_a[:3])}")
+            if unique_matched_b:
+                diff_notes.append(f"{resolved_label_b} 고유: {', '.join(unique_matched_b[:3])}")
+            rec_parts.append(
+                f"서로 다른 강점({' / '.join(diff_notes)})을 결합해 통합 버전을 만드는 것을 권장합니다."
+            )
+        else:
+            rec_parts.append("핵심 키워드 차이가 없으므로 가독성과 정량 성과 표현이 명확한 버전을 선택하세요.")
+
+    return {
+        "company": company,
+        "position": position,
+        "label_a": resolved_label_a,
+        "label_b": resolved_label_b,
+        "score_a": score_a,
+        "score_b": score_b,
+        "delta": delta,
+        "abs_delta": abs_delta,
+        "winner": winner,
+        "winner_label": winner_label,
+        "scoring_source": res_a.source,
+        "backend_aligned": backend_aligned,
+        "shared_matched_skills": shared_matched,
+        "unique_matched_a": unique_matched_a,
+        "unique_matched_b": unique_matched_b,
+        "recommendation": " ".join(rec_parts),
+        "a": {
+            "label": resolved_label_a,
+            "score": score_a,
+            "matched_skills": list(res_a.matched_skills),
+            "missing_skills": list(res_a.missing_skills),
+            "unique_matched_skills": unique_matched_a,
+            "summary_3lines": list(res_a.summary_3lines),
+            "fit_reason": res_a.fit_reason,
+            "source": res_a.source,
+        },
+        "b": {
+            "label": resolved_label_b,
+            "score": score_b,
+            "matched_skills": list(res_b.matched_skills),
+            "missing_skills": list(res_b.missing_skills),
+            "unique_matched_skills": unique_matched_b,
+            "summary_3lines": list(res_b.summary_3lines),
+            "fit_reason": res_b.fit_reason,
+            "source": res_b.source,
+        },
+    }

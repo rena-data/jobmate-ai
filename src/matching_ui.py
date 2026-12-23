@@ -6,6 +6,7 @@ Streamlit 런타임에 의존하지 않아 단위 테스트에서 단독으로 �
 from __future__ import annotations
 
 from datetime import date, datetime
+import hashlib
 from html import escape
 import re
 from typing import Any
@@ -431,3 +432,96 @@ def sync_shared_text_from_widget(
     val = str(state.get(widget_key, "") or "")
     state[shared_key] = val
     return val
+
+
+def compute_prep_progress(checked_flags: list[bool]) -> dict[str, Any]:
+    """면접 준비 질문 체크리스트의 완료 진행률을 계산한다."""
+    flags = [bool(x) for x in (checked_flags or [])]
+    total = len(flags)
+    done = sum(1 for x in flags if x)
+    ratio = (done / total) if total > 0 else 0.0
+    percent = int(round(ratio * 100))
+    return {
+        "done": done,
+        "total": total,
+        "ratio": ratio,
+        "percent": percent,
+    }
+
+
+def build_prep_progress_signature(prep: dict[str, Any]) -> str:
+    """면접 준비 체크리스트 상태 키용 시그니처 (회사·포지션·소스·질문 본문 해시 포함)."""
+    questions = prep.get("questions") or []
+    question_texts = [
+        str(q.get("question", "") if isinstance(q, dict) else q).strip()
+        for q in questions
+    ]
+    payload = "\n".join(
+        [
+            str(prep.get("company", "") or ""),
+            str(prep.get("position", "") or ""),
+            str(prep.get("source", "") or ""),
+            str(len(questions)),
+            *question_texts,
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def format_urgent_dday_badge(
+    deadline_str: str | None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """칸반/마감 뷰용 긴급도 강조 D-Day 배지.
+
+    - D-0 / D-1: 빨강 강조 (`#B91C1C`, `🔴 D-Day` / `🔴 D-1 긴급`, urgency=`critical`)
+    - D-2 / D-3: 주황 강조 (`#EA580C`, `🟠 D-2 임박` / `🟠 D-3 임박`, urgency=`warning`)
+    - D-4 ~ D-7: 노랑 (`#CA8A04`, urgency=`soon`)
+    - D-8+: 초록 (`#15803D`, urgency=`safe`)
+    - 마감 / 상시: 회색 (`#6B7280`)
+    """
+    base = format_dday_badge(deadline_str, today=today)
+    diff = base["days_left"]
+    if diff is None or base["urgency"] in {"closed", "rolling"}:
+        return base
+
+    if diff <= 1:
+        label = "🔴 D-Day 긴급" if diff == 0 else "🔴 D-1 긴급"
+        color = "#B91C1C"
+        html = (
+            f"<span style='display:inline-block;background:{color};color:#ffffff;"
+            f"border:1px solid #FCA5A5;box-shadow:0 0 0 2px rgba(185,28,28,0.18);"
+            f"padding:2px 9px;border-radius:999px;font-size:0.78rem;font-weight:800;'>"
+            f"{escape(label)}</span>"
+        )
+        return {
+            "label": label,
+            "urgency": "critical",
+            "color": color,
+            "days_left": diff,
+            "html": html,
+        }
+
+    if diff <= 3:
+        label = f"🟠 D-{diff} 임박"
+        color = "#EA580C"
+        html = (
+            f"<span style='display:inline-block;background:{color};color:#ffffff;"
+            f"border:1px solid #FDBA74;"
+            f"padding:2px 9px;border-radius:999px;font-size:0.78rem;font-weight:700;'>"
+            f"{escape(label)}</span>"
+        )
+        return {
+            "label": label,
+            "urgency": "warning",
+            "color": color,
+            "days_left": diff,
+            "html": html,
+        }
+
+    if diff <= 7:
+        return _build_dday_badge(
+            label=f"D-{diff}", urgency="soon", color="#CA8A04", days_left=diff
+        )
+
+    return base

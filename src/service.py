@@ -23,7 +23,13 @@ from interview_prep import (
     export_applications_markdown as _export_applications_markdown,
     generate_interview_prep as _generate_interview_prep,
 )
-from matcher import MatchResult, match_job, rank_jobs
+from matcher import (
+    MatchResult,
+    compare_resumes_for_job as _compare_resumes_for_job,
+    match_job,
+    rank_jobs,
+)
+from weekly_digest import build_weekly_digest as _build_weekly_digest
 from parsers.base import (
     JobPost,
     DeadlineType,
@@ -715,3 +721,36 @@ def export_applications_markdown(jobs: list[dict]) -> str:
 def export_applications_csv(jobs: list[dict]) -> str:
     """지원 공고 목록을 CSV(수식 인젝션 방어 적용)로 내보내기."""
     return _export_applications_csv(jobs)
+
+
+# ---------------------------------------------------------------------------
+# 이력서 A/B 비교 & 주간 지원 다이제스트 래퍼
+# ---------------------------------------------------------------------------
+def compare_resumes_for_job(
+    job: dict,
+    resume_a: str,
+    resume_b: str,
+    label_a: str = "이력서 A",
+    label_b: str = "이력서 B",
+    *,
+    use_gemini: bool = False,
+) -> dict:
+    """동일 공고에 대해 두 이력서 버전(A/B)의 적합도와 고유 강점 스킬을 비교한다."""
+    return _compare_resumes_for_job(
+        job,
+        resume_a,
+        resume_b,
+        label_a=label_a,
+        label_b=label_b,
+        use_gemini=use_gemini,
+    )
+
+
+def build_weekly_digest(
+    jobs: list[dict],
+    today: date | None = None,
+    *,
+    urgent_days: int = 3,
+) -> dict:
+    """공고 목록으로 주간 지원 현황 다이제스트(Slack Block Kit + Markdown)를 생성한다."""
+    return _build_weekly_digest(jobs, today=today, urgent_days=urgent_days)
