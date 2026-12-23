@@ -361,3 +361,73 @@ def group_jobs_for_kanban(
         col = resolve_kanban_column(str(raw_status or ""))
         grouped[col].append(rec)
     return grouped
+
+
+# ---------------------------------------------------------------------------
+# 면접 준비 / 멀티페이지 공유 이력서 / 매칭 상태 오버라이드 헬퍼
+# ---------------------------------------------------------------------------
+def match_card_key(job: dict[str, Any], rank: int) -> str:
+    """매칭 결과 카드의 상태 오버라이드 키를 일관되게 생성한다."""
+    info = extract_job_display_fields(job)
+    return info["url"] or f"{rank}:{info['company']}:{info['position']}"
+
+
+def resolve_cached_match_result(
+    cached_match: dict[str, Any] | None,
+    *,
+    cached_resume_text: str | None,
+    current_resume_text: str | None,
+) -> dict[str, Any] | None:
+    """직전 매칭에 사용한 이력서와 현재 이력서가 일치할 때만 캐시된 매칭 결과를 반환한다."""
+    if not isinstance(cached_match, dict):
+        return None
+    if (cached_resume_text or "").strip() != (current_resume_text or "").strip():
+        return None
+    return cached_match
+
+
+def apply_status_overrides_to_jobs(
+    jobs: list[dict[str, Any]],
+    status_overrides: dict[str, str] | None,
+) -> list[dict[str, Any]]:
+    """세션의 원클릭 상태 변경(`match_status_overrides`)을 공고 dict 사본에 반영한다."""
+    overrides = status_overrides or {}
+    refreshed: list[dict[str, Any]] = []
+    for rank, job in enumerate(jobs or [], start=1):
+        if not isinstance(job, dict):
+            continue
+        copy_job = dict(job)
+        key = match_card_key(copy_job, rank)
+        override = overrides.get(key)
+        if override:
+            if "상태" in copy_job or "status" not in copy_job:
+                copy_job["상태"] = override
+            if "status" in copy_job:
+                copy_job["status"] = override
+        refreshed.append(copy_job)
+    return refreshed
+
+
+def init_widget_from_shared_text(
+    state: dict[str, Any],
+    *,
+    shared_key: str,
+    widget_key: str,
+) -> str:
+    """페이지 전환으로 위젯 키가 정리된 경우 비위젯 공유 키에서 텍스트를 복원한다."""
+    shared_val = str(state.get(shared_key, "") or "")
+    if widget_key not in state:
+        state[widget_key] = shared_val
+    return str(state[widget_key] or "")
+
+
+def sync_shared_text_from_widget(
+    state: dict[str, Any],
+    *,
+    shared_key: str,
+    widget_key: str,
+) -> str:
+    """페이지 로컬 위젯 입력값을 비위젯 공유 키로 동기화한다."""
+    val = str(state.get(widget_key, "") or "")
+    state[shared_key] = val
+    return val
