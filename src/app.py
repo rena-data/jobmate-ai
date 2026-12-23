@@ -84,6 +84,7 @@ DEFAULTS = {
     "match_results_online": False,  # 직전 매칭 결과가 Google Sheets 소스인지 여부
     "match_status_overrides": {},   # 매칭 카드 원클릭 상태 변경 반영(세션 표시용)
     "interview_prep_result": None,  # 직전 면접 준비 가이드 생성 결과
+    "ab_compare_result": None,      # 직전 이력서 A/B 비교 결과
 }
 for _k, _v in DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
@@ -527,7 +528,7 @@ def _render_kanban_board(records: list[dict], *, online: bool) -> None:
         )
     else:
         st.caption(
-            "ⓘ 긴급도 배지: 🔴 D-2 이내 · 🟠 D-7 이내 · 🟢 여유 · ⚪ 상시/마감"
+            "ⓘ 긴급도 배지: 🔴 D-1 이내 (긴급) · 🟠 D-3 이내 (임박) · 🟡 D-7 이내 · 🟢 여유 · ⚪ 상시/마감"
         )
 
     cols = st.columns(len(matching_ui.KANBAN_COLUMNS))
@@ -541,7 +542,7 @@ def _render_kanban_board(records: list[dict], *, online: bool) -> None:
             for item_idx, rec in enumerate(items):
                 info = matching_ui.extract_job_display_fields(rec)
                 deadline_str = _record_deadline_for_badge(rec)
-                dday_info = matching_ui.format_dday_badge(deadline_str)
+                dday_info = matching_ui.format_urgent_dday_badge(deadline_str)
                 cur_status = str(rec.get("상태", "") or rec.get("status", "") or "")
                 with st.container(border=True):
                     st.markdown(f"**{info['company']}**")
@@ -608,7 +609,7 @@ def _render_list_tab() -> None:
                 "회사": r.get("회사명", ""),
                 "포지션": r.get("포지션", ""),
                 "마감일": r.get("마감일(파싱)", "") or r.get("마감일(원본)", ""),
-                "D-Day": matching_ui.format_dday_badge(_record_deadline_for_badge(r))["label"],
+                "D-Day": matching_ui.format_urgent_dday_badge(_record_deadline_for_badge(r))["label"],
                 "상태": service.STATUS_LABELS.get(str(r.get("상태", "")), r.get("상태", "")),
                 "등록일": r.get("등록일", ""),
                 "수집방식": r.get("수집방식", "") or "수동",
@@ -616,8 +617,9 @@ def _render_list_tab() -> None:
             }
             for r in records
         ]
+        styled_view = pd.DataFrame(view).style.map(_dday_cell_color, subset=["D-Day"])
         event = st.dataframe(
-            view,
+            styled_view,
             width="stretch",
             hide_index=True,
             on_select="rerun",
@@ -690,17 +692,44 @@ def _render_deadline_section() -> None:
         st.info("마감 임박 공고가 없습니다.")
         return
 
-    view = [
-        {
-            "회사": j.get("company", ""),
-            "포지션": j.get("position", ""),
-            "마감일": j.get("deadline", ""),
-            "D-day": "오늘!" if j.get("days_left") == 0 else f"D-{j.get('days_left')}",
-            "마지막 발송": j.get("notified") or "—",
-        }
-        for j in jobs
-    ]
-    st.dataframe(view, width="stretch", hide_index=True)
+    critical_cnt = sum(1 for j in jobs if isinstance(j.get("days_left"), int) and j["days_left"] <= 1)
+    warning_cnt = sum(1 for j in jobs if isinstance(j.get("days_left"), int) and 2 <= j["days_left"] <= 3)
+    if critical_cnt or warning_cnt:
+        chips = []
+        if critical_cnt:
+            chips.append(
+                f"<span style='background:#B91C1C;color:#fff;padding:2px 10px;"
+                f"border-radius:999px;font-size:0.82rem;font-weight:700;'>🔴 D-1 이내 긴급 {critical_cnt}건</span>"
+            )
+        if warning_cnt:
+            chips.append(
+                f"<span style='background:#EA580C;color:#fff;padding:2px 10px;"
+                f"border-radius:999px;font-size:0.82rem;font-weight:700;'>🟠 D-3 이내 임박 {warning_cnt}건</span>"
+            )
+        st.markdown(" ".join(chips), unsafe_allow_html=True)
+
+    view = []
+    for j in jobs:
+        dl = j.get("days_left")
+        if dl == 0:
+            dday_display = "🔴 D-Day 긴급"
+        elif dl == 1:
+            dday_display = "🔴 D-1 긴급"
+        elif isinstance(dl, int) and dl <= 3:
+            dday_display = f"🟠 D-{dl} 임박"
+        else:
+            dday_display = f"D-{dl}"
+        view.append(
+            {
+                "회사": j.get("company", ""),
+                "포지션": j.get("position", ""),
+                "마감일": j.get("deadline", ""),
+                "D-day": dday_display,
+                "마지막 발송": j.get("notified") or "—",
+            }
+        )
+    styled_upcoming = pd.DataFrame(view).style.map(_dday_cell_color, subset=["D-day"])
+    st.dataframe(styled_upcoming, width="stretch", hide_index=True)
 
     # 발송 이력과 무관하게 항상 다시 보낼 수 있다 (사용자가 직접 제어)
     if st.button(f"📨 Slack으로 발송 ({len(jobs)}건)", type="primary", key="notify_send"):
@@ -876,12 +905,13 @@ def _render_recent_jobs(recent: list[dict], rows: list[dict]) -> None:
 
 
 def _dday_cell_color(v: str) -> str:
-    s = str(v)
-    if s == "오늘!":
+    s = str(v).strip()
+    if "오늘!" in s or "D-Day" in s:
         n = 0
-    elif s.startswith("D-"):
+    elif "D-" in s:
+        tail = s.split("D-", 1)[1].split()[0]
         try:
-            n = int(s[2:])
+            n = int(tail)
         except ValueError:
             return ""
     else:
@@ -889,7 +919,7 @@ def _dday_cell_color(v: str) -> str:
     if n <= 1:
         return "background-color:#B91C1C;color:white;font-weight:700"
     if n <= 3:
-        return "background-color:#D97706;color:white;font-weight:700"
+        return "background-color:#EA580C;color:white;font-weight:700"
     if n <= 5:
         return "background-color:#CA8A04;color:white;font-weight:700"
     return ""
@@ -1064,7 +1094,7 @@ def _render_match_result_card(rank: int, item: dict, *, online_sheets: bool = Fa
     )
     deadline_str = _record_deadline_for_badge(job)
     dday_html = (
-        matching_ui.format_dday_badge(deadline_str)["html"] if deadline_str else ""
+        matching_ui.format_urgent_dday_badge(deadline_str)["html"] if deadline_str else ""
     )
 
     with st.container(border=True):
@@ -1322,6 +1352,9 @@ def _render_matching_tab() -> None:
             except Exception as e:
                 st.error(f"매칭 분석 실패: {e}")
 
+    # 4.5) 이력서 A/B 비교 expander
+    _render_ab_resume_compare(target_rows, resume_text, use_gemini=use_gemini)
+
     # 5) 결과 요약(부족 스킬 TOP 5) + 결과 카드 렌더링
     results = st.session_state.match_results
     if results is None:
@@ -1351,6 +1384,130 @@ def _render_matching_tab() -> None:
     online_sheets = bool(st.session_state.match_results_online)
     for idx, item in enumerate(results, start=1):
         _render_match_result_card(idx, item, online_sheets=online_sheets)
+
+
+def _render_ab_resume_compare(
+    target_rows: list[dict],
+    base_resume: str,
+    *,
+    use_gemini: bool = False,
+) -> None:
+    """동일 공고에 대해 두 이력서 초안(A/B)의 적합도와 고유 강점 스킬을 비교한다."""
+    with st.expander("⚖️ 이력서 A/B 비교", expanded=False):
+        st.caption(
+            "선택한 공고 1건에 대해 두 이력서 버전의 적합도 점수, 점수 차이, 고유 강점 스킬을 나란히 비교합니다."
+        )
+        compare_jobs = list(target_rows) if target_rows else list(matching_ui.SAMPLE_JOBS)
+        if not target_rows:
+            st.caption("ⓘ 현재 소스에 공고가 없어 오프라인 샘플 공고로 A/B 비교를 제공합니다.")
+
+        job_labels = [
+            f"{matching_ui.extract_job_display_fields(j)['company']} · "
+            f"{matching_ui.extract_job_display_fields(j)['position']}"
+            for j in compare_jobs
+        ]
+        sel_idx = st.selectbox(
+            "비교 대상 공고",
+            options=list(range(len(compare_jobs))),
+            format_func=lambda i: job_labels[i],
+            key="ab_compare_job_idx",
+        )
+
+        if "ab_resume_a_input" not in st.session_state:
+            st.session_state.ab_resume_a_input = (base_resume or "").strip()
+        if "ab_resume_b_input" not in st.session_state:
+            st.session_state.ab_resume_b_input = ""
+
+        ca, cb = st.columns(2)
+        with ca:
+            label_a = st.text_input("버전 A 라벨", value="이력서 A", key="ab_label_a")
+            resume_a = st.text_area(
+                "이력서 A 초안",
+                key="ab_resume_a_input",
+                height=160,
+                placeholder="첫 번째 이력서 초안을 입력하세요.",
+            )
+        with cb:
+            label_b = st.text_input("버전 B 라벨", value="이력서 B", key="ab_label_b")
+            resume_b = st.text_area(
+                "이력서 B 초안",
+                key="ab_resume_b_input",
+                height=160,
+                placeholder="두 번째 이력서 초안을 입력하세요.",
+            )
+
+        if st.button("⚖️ A/B 비교 실행", key="ab_compare_run_btn"):
+            if not (resume_a or "").strip() or not (resume_b or "").strip():
+                st.warning("이력서 A와 이력서 B 내용을 모두 입력해주세요.")
+            else:
+                try:
+                    with st.spinner("이력서 A/B 비교 분석 중…"):
+                        st.session_state.ab_compare_result = service.compare_resumes_for_job(
+                            compare_jobs[sel_idx],
+                            resume_a,
+                            resume_b,
+                            label_a=label_a,
+                            label_b=label_b,
+                            use_gemini=use_gemini,
+                        )
+                except Exception as e:
+                    st.error(f"A/B 비교 실패: {e}")
+
+        comp = st.session_state.ab_compare_result
+        if not comp:
+            return
+
+        st.divider()
+        st.markdown(f"**비교 결과: {comp['company']} · {comp['position']}**")
+        m1, m2, m3 = st.columns(3)
+        m1.metric(comp["label_a"], f"{comp['score_a']}점")
+        delta_str = f"{comp['delta']:+d}점" if comp["delta"] != 0 else "0점 (동점)"
+        m2.metric(comp["label_b"], f"{comp['score_b']}점", delta=delta_str)
+        m3.metric("우세 버전", comp["winner_label"])
+
+        st.info(comp["recommendation"])
+
+        ra, rb = st.columns(2)
+        with ra:
+            st.markdown(f"##### {comp['label_a']}")
+            st.markdown(
+                matching_ui.render_score_badge_html(comp["score_a"]),
+                unsafe_allow_html=True,
+            )
+            st.markdown("**고유 일치 스킬 (A만 보유)**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    comp["unique_matched_a"], kind="matched", empty_text="고유 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+            st.markdown("**부족 스킬**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    comp["a"]["missing_skills"], kind="missing", empty_text="핵심 누락 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+        with rb:
+            st.markdown(f"##### {comp['label_b']}")
+            st.markdown(
+                matching_ui.render_score_badge_html(comp["score_b"]),
+                unsafe_allow_html=True,
+            )
+            st.markdown("**고유 일치 스킬 (B만 보유)**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    comp["unique_matched_b"], kind="matched", empty_text="고유 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
+            st.markdown("**부족 스킬**")
+            st.markdown(
+                matching_ui.render_skill_badges_html(
+                    comp["b"]["missing_skills"], kind="missing", empty_text="핵심 누락 스킬 없음"
+                ),
+                unsafe_allow_html=True,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1555,10 +1712,33 @@ def _render_interview_prep_tab() -> None:
         for point in prep.get("appeal_points", []):
             st.markdown(f"- {point}")
 
-        st.markdown(f"#### ❓ 예상 면접 질문 ({len(prep.get('questions', []))}개)")
-        for idx, q in enumerate(prep.get("questions", []), start=1):
+        questions = prep.get("questions", [])
+        st.markdown(f"#### ❓ 예상 면접 질문 ({len(questions)}개)")
+
+        prep_sig = hashlib.sha256(
+            f"{prep.get('company', '')}|{prep.get('position', '')}|{prep.get('source', '')}|{len(questions)}".encode(
+                "utf-8"
+            )
+        ).hexdigest()[:10]
+        checked_flags = [
+            bool(st.session_state.get(f"prep_q_done_{prep_sig}_{i}", False))
+            for i in range(len(questions))
+        ]
+        progress = matching_ui.compute_prep_progress(checked_flags)
+        st.progress(
+            progress["ratio"],
+            text=f"준비 진행률: {progress['done']}/{progress['total']} ({progress['percent']}%)",
+        )
+        if progress["total"] > 0 and progress["done"] == progress["total"]:
+            st.success("🎉 모든 예상 면접 질문 연습을 완료했습니다!")
+
+        for idx, q in enumerate(questions, start=1):
             cat = q.get("category", "면접 질문")
-            with st.expander(f"Q{idx}. [{cat}] {q.get('question', '')}", expanded=(idx <= 3)):
+            cb_key = f"prep_q_done_{prep_sig}_{idx - 1}"
+            is_done = bool(st.session_state.get(cb_key, False))
+            prefix = "✅" if is_done else "⬜"
+            with st.expander(f"{prefix} Q{idx}. [{cat}] {q.get('question', '')}", expanded=(idx <= 3)):
+                st.checkbox("연습 완료", key=cb_key)
                 if q.get("tip"):
                     st.info(f"💡 답변 팁: {q['tip']}")
 
