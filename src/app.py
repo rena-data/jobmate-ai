@@ -1715,11 +1715,7 @@ def _render_interview_prep_tab() -> None:
         questions = prep.get("questions", [])
         st.markdown(f"#### ❓ 예상 면접 질문 ({len(questions)}개)")
 
-        prep_sig = hashlib.sha256(
-            f"{prep.get('company', '')}|{prep.get('position', '')}|{prep.get('source', '')}|{len(questions)}".encode(
-                "utf-8"
-            )
-        ).hexdigest()[:10]
+        prep_sig = matching_ui.build_prep_progress_signature(prep)
         checked_flags = [
             bool(st.session_state.get(f"prep_q_done_{prep_sig}_{i}", False))
             for i in range(len(questions))

@@ -65,6 +65,48 @@ _STATUS_ORDER: tuple[str, ...] = (
 
 _DATE_RE = re.compile(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})")
 
+# Slack section mrkdwn 블록은 3,000자 하드 제한이 있어 여유를 두고 2,900자로 상한 설정
+SLACK_SECTION_TEXT_LIMIT = 2900
+
+
+def _format_bounded_slack_section(
+    header: str,
+    lines: list[str],
+    *,
+    max_chars: int = SLACK_SECTION_TEXT_LIMIT,
+) -> str:
+    """Slack section mrkdwn 텍스트가 max_chars를 초과하지 않도록 안전하게 잘라낸다."""
+    full_text = f"{header}\n" + "\n".join(lines)
+    if len(full_text) <= max_chars:
+        return full_text
+
+    kept: list[str] = []
+    current_len = len(header)
+    total = len(lines)
+
+    for idx, line in enumerate(lines):
+        remaining_if_added = total - (idx + 1)
+        suffix = f"\n... 외 {remaining_if_added}건" if remaining_if_added > 0 else ""
+        candidate_len = current_len + 1 + len(line) + len(suffix)
+        if candidate_len <= max_chars:
+            kept.append(line)
+            current_len += 1 + len(line)
+        else:
+            break
+
+    if not kept and lines:
+        # 첫 번째 줄 자체가 매우 긴 경우에도 max_chars 이내로 안전 절단
+        remaining = total - 1
+        suffix = f"\n... 외 {remaining}건" if remaining > 0 else ""
+        avail = max(0, max_chars - len(header) - 1 - len(suffix) - 1)
+        kept.append(lines[0][:avail] + "…")
+
+    omitted = total - len(kept)
+    body = f"{header}\n" + "\n".join(kept)
+    if omitted > 0:
+        body += f"\n... 외 {omitted}건"
+    return body[:max_chars]
+
 
 def _pick_field(job: dict[str, Any], *keys: str, default: str = "") -> str:
     for key in keys:
@@ -197,12 +239,16 @@ def _build_slack_blocks(
             deadline_lines.append(
                 f"{emoji} `{item['dday_label']}` {title} — {item['deadline']} ({item['status_label']})"
             )
+        section_text = _format_bounded_slack_section(
+            f"*⏰ 마감 임박 공고 (D-{urgent_days} 이내)*",
+            deadline_lines,
+        )
         blocks.append(
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*⏰ 마감 임박 공고 (D-{urgent_days} 이내)*\n" + "\n".join(deadline_lines),
+                    "text": section_text,
                 },
             }
         )

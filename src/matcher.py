@@ -527,6 +527,14 @@ def compare_resumes_for_job(
         client=client,
     )
 
+    # 두 버전이 서로 다른 백엔드(예: 하나는 gemini, 다른 하나는 rule 폴백)로 평가되면
+    # 점수 척도 왜곡을 막기 위해 양쪽 모두 오프라인 규칙 기반으로 정렬해 동일 기준으로 비교한다.
+    backend_aligned = False
+    if res_a.source != res_b.source:
+        res_a = score_job_rule_based(resume_a, job)
+        res_b = score_job_rule_based(resume_b, job)
+        backend_aligned = True
+
     score_a = res_a.score
     score_b = res_b.score
     delta = score_b - score_a
@@ -600,6 +608,8 @@ def compare_resumes_for_job(
         "abs_delta": abs_delta,
         "winner": winner,
         "winner_label": winner_label,
+        "scoring_source": res_a.source,
+        "backend_aligned": backend_aligned,
         "shared_matched_skills": shared_matched,
         "unique_matched_a": unique_matched_a,
         "unique_matched_b": unique_matched_b,

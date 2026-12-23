@@ -6,6 +6,7 @@ Streamlit 런타임에 의존하지 않아 단위 테스트에서 단독으로 �
 from __future__ import annotations
 
 from datetime import date, datetime
+import hashlib
 from html import escape
 import re
 from typing import Any
@@ -446,6 +447,25 @@ def compute_prep_progress(checked_flags: list[bool]) -> dict[str, Any]:
         "ratio": ratio,
         "percent": percent,
     }
+
+
+def build_prep_progress_signature(prep: dict[str, Any]) -> str:
+    """면접 준비 체크리스트 상태 키용 시그니처 (회사·포지션·소스·질문 본문 해시 포함)."""
+    questions = prep.get("questions") or []
+    question_texts = [
+        str(q.get("question", "") if isinstance(q, dict) else q).strip()
+        for q in questions
+    ]
+    payload = "\n".join(
+        [
+            str(prep.get("company", "") or ""),
+            str(prep.get("position", "") or ""),
+            str(prep.get("source", "") or ""),
+            str(len(questions)),
+            *question_texts,
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 def format_urgent_dday_badge(

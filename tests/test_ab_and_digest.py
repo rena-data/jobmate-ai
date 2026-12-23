@@ -311,3 +311,118 @@ def test_format_urgent_dday_badge_d1_red_and_d3_orange():
     rolling = matching_ui.format_urgent_dday_badge("상시", today=ref)
     assert rolling["urgency"] == "rolling"
     assert rolling["label"] == "상시"
+
+
+# ---------------------------------------------------------------------------
+# 4. Codex Review Regression Tests
+# ---------------------------------------------------------------------------
+def test_prep_progress_signature_changes_when_question_content_changes():
+    base_prep = {
+        "company": "에이아이랩",
+        "position": "AI Engineer",
+        "source": "gemini",
+        "questions": [
+            {"category": "기술 심층", "question": "RAG 청킹 전략을 설명해주세요."},
+            {"category": "역량 보완", "question": "Kubernetes 운영 경험이 있나요?"},
+        ],
+    }
+    regenerated_prep = {
+        "company": "에이아이랩",
+        "position": "AI Engineer",
+        "source": "gemini",
+        "questions": [
+            {"category": "기술 심층", "question": "LLM 지연시간 최적화 경험을 설명해주세요."},
+            {"category": "역량 보완", "question": "Docker 멀티스테이지 빌드를 써보셨나요?"},
+        ],
+    }
+
+    sig_1 = matching_ui.build_prep_progress_signature(base_prep)
+    sig_1_again = matching_ui.build_prep_progress_signature(dict(base_prep))
+    sig_2 = matching_ui.build_prep_progress_signature(regenerated_prep)
+
+    assert sig_1 == sig_1_again
+    assert sig_1 != sig_2
+
+
+def test_weekly_digest_bounds_slack_deadline_section_under_limit():
+    ref = date(2026, 12, 23)
+    many_urgent_jobs = [
+        {
+            "회사명": f"초긴급테크컴퍼니_{i:02d}",
+            "포지션": f"Senior AI/LLM Platform Engineer #{i:02d}",
+            "상태": "interest",
+            "마감유형": "fixed",
+            "마감일(파싱)": "2026-12-24",
+            "URL": f"https://www.wanted.co.kr/wd/very-long-job-posting-identifier-{i:04d}",
+        }
+        for i in range(45)
+    ]
+
+    digest = weekly_digest.build_weekly_digest(many_urgent_jobs, today=ref)
+    assert len(digest["upcoming_deadlines"]) == 45
+
+    deadline_blocks = [
+        b
+        for b in digest["slack_blocks"]
+        if b.get("type") == "section"
+        and "마감 임박 공고" in b.get("text", {}).get("text", "")
+    ]
+    assert len(deadline_blocks) == 1
+    text = deadline_blocks[0]["text"]["text"]
+    assert len(text) <= weekly_digest.SLACK_SECTION_TEXT_LIMIT
+    assert "... 외 " in text
+    assert text.endswith("건")
+
+    # 모든 Slack section 텍스트도 3,000자 제한 미만이어야 함
+    for block in digest["slack_blocks"]:
+        if block.get("type") == "section":
+            assert len(block["text"]["text"]) <= 3000
+
+
+def test_compare_resumes_aligns_backend_when_one_gemini_call_falls_back():
+    class _FlakyModels:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, model: str, contents: str):
+            self.calls += 1
+            if self.calls == 1:
+                return type(
+                    "_Resp",
+                    (),
+                    {
+                        "text": (
+                            '{"score": 99, "summary_3lines": ["a", "b", "c"], '
+                            '"matched_skills": ["Python"], "missing_skills": [], '
+                            '"fit_reason": "gemini ok"}'
+                        )
+                    },
+                )()
+            # 두 번째 호출은 실패하여 rule-based 폴백 유도
+            raise RuntimeError("transient Gemini error")
+
+    flaky_client = type("_Client", (), {"models": _FlakyModels()})()
+
+    resume_a = "Python, SQL 기반 데이터 분석"
+    resume_b = "AI Engineer. Python, SQL, LLM, RAG, FastAPI, Docker, Kubernetes 경험"
+
+    result = matcher.compare_resumes_for_job(
+        SAMPLE_AI_JOB,
+        resume_a,
+        resume_b,
+        use_gemini=True,
+        client=flaky_client,
+    )
+
+    rule_a = matcher.score_job_rule_based(resume_a, SAMPLE_AI_JOB)
+    rule_b = matcher.score_job_rule_based(resume_b, SAMPLE_AI_JOB)
+
+    assert result["backend_aligned"] is True
+    assert result["scoring_source"] == "rule"
+    assert result["a"]["source"] == "rule"
+    assert result["b"]["source"] == "rule"
+    assert result["score_a"] == rule_a.score
+    assert result["score_b"] == rule_b.score
+    assert result["delta"] == rule_b.score - rule_a.score
+    # Gemini가 A에 99점을 줬더라도 동일 기준(rule) 재채점 후 B가 우세해야 함
+    assert result["winner"] == "B"
