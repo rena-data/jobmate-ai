@@ -948,12 +948,25 @@ def _render_dashboard_tab() -> None:
             st.session_state.dash_rows = None
 
     if st.session_state.dash_rows is None:
+        st.session_state["dash_fallback_notice"] = None
         try:
             with st.spinner("불러오는 중…"):
                 st.session_state.dash_rows = service.list_jobs(online=True)
         except Exception as e:
-            st.error(f"시트 조회 실패: {e}")
-            st.session_state.dash_rows = []
+            local_rows = service.list_jobs(online=False)
+            if local_rows:
+                st.session_state.dash_rows = local_rows
+                st.session_state["dash_fallback_notice"] = (
+                    "Google Sheets 미연동(로컬 환경)으로 **로컬 캐시 데이터**를 표시하고 있습니다."
+                )
+            else:
+                st.session_state.dash_rows = list(matching_ui.SAMPLE_JOBS)
+                st.session_state["dash_fallback_notice"] = (
+                    f"Google Sheets 인증 파일(`credentials.json`)이 없어 **오프라인 데모 샘플**로 표시 중입니다. ({type(e).__name__})"
+                )
+
+    if st.session_state.get("dash_fallback_notice"):
+        st.info(st.session_state["dash_fallback_notice"])
 
     rows = st.session_state.dash_rows or []
     if not rows:
