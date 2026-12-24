@@ -69,12 +69,32 @@ st.markdown(
         font-size: 0.92rem;
         color: #374151;
     }
-    /* 사이드바 네비게이션 링크 & 활성 필 */
+    /* 사이드바 네비게이션 링크 & 활성 필 (텍스트-배경 겹침 방지) */
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a {
+        display: flex !important;
+        align-items: center !important;
+        gap: 0.45rem !important;
+        min-height: 36px !important;
+        height: auto !important;
+        line-height: 1.35 !important;
         border-radius: 8px !important;
-        padding: 0.42rem 0.65rem !important;
+        padding: 0.45rem 0.7rem !important;
         border: 1px solid transparent !important;
+        box-sizing: border-box !important;
         transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a > div,
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a p,
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a span {
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1.35 !important;
+        display: inline-flex !important;
+        align-items: center !important;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a:hover {
         background-color: #F3F4F6 !important;
@@ -86,7 +106,7 @@ st.markdown(
         color: #111827 !important;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] * {
-        font-size: 0.94rem !important;
+        font-size: 0.92rem !important;
         font-weight: 500 !important;
         color: #374151 !important;
     }
@@ -1201,7 +1221,7 @@ def _render_dashboard_tab() -> None:
         try:
             with st.spinner("불러오는 중…"):
                 st.session_state.dash_rows = service.list_jobs(online=True)
-        except Exception as e:
+        except Exception:
             local_rows = service.list_jobs(online=False)
             if local_rows:
                 st.session_state.dash_rows = local_rows
@@ -1211,7 +1231,7 @@ def _render_dashboard_tab() -> None:
             else:
                 st.session_state.dash_rows = list(matching_ui.SAMPLE_JOBS)
                 st.session_state["dash_fallback_notice"] = (
-                    f"Google Sheets 인증 파일(`credentials.json`)이 없어 **오프라인 데모 샘플**로 표시 중입니다. ({type(e).__name__})"
+                    "로컬 데모 모드 · Google Sheets 미연동으로 **샘플 공고 데이터**를 표시 중입니다."
                 )
 
     if st.session_state.get("dash_fallback_notice"):
