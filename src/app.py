@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import date, datetime
 import hashlib
+from html import escape
 
 import pandas as pd
 import streamlit as st
@@ -20,26 +21,40 @@ import service
 
 st.set_page_config(page_title="JobMate AI", page_icon="💼", layout="wide")
 
-# 사이드바: 텍스트 약간 확대 + 환경 상태를 최하단에 고정
+# Clean Productivity Workspace 테마 (Linear / Notion / Wanted 감성)
 st.markdown(
     """
     <style>
-    /* 사이드바 본문 텍스트 약간 확대 */
-    section[data-testid="stSidebar"] p,
-    section[data-testid="stSidebar"] label { font-size: 1.05rem; }
-    /* 메뉴(카테고리) 강조 — 크게 + 굵게 (그룹 헤더 느낌) */
-    section[data-testid="stSidebar"] [data-testid="stPageLink"] * {
-        font-size: 1.15rem !important;
-        font-weight: 700 !important;
+    /* 1) 전역 타이포그래피 & 워크스페이스 크롬 */
+    .stApp {
+        background-color: #FFFFFF;
+        color: #111827;
+        font-family: "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    /* 1) 최상위 컨테이너: 풀하이트 flex 컬럼 */
+    .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5 {
+        color: #111827;
+        letter-spacing: -0.02em;
+        font-weight: 700;
+    }
+    .stApp hr {
+        border-color: #E5E7EB !important;
+        margin: 1.15rem 0 !important;
+    }
+    .stApp [data-testid="stCaptionContainer"] {
+        color: #6B7280;
+    }
+
+    /* 2) 사이드바: 라이트 모노크롬 크롬 + 얇은 1px 경계 + 하단 상태 고정 */
+    section[data-testid="stSidebar"] {
+        background-color: #F9FAFB;
+        border-right: 1px solid #E5E7EB;
+    }
     section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
         display: flex !important;
         flex-direction: column !important;
         min-height: calc(100vh - 1rem);
+        padding-top: 0.75rem;
     }
-    /* 2) 하위 컨테이너 체인을 모두 '부모를 꽉 채우는 flex 컬럼'으로
-          (UserContent → 그 child → 실제 콘텐츠 stVerticalBlock 까지) */
     section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"],
     section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] > div,
     section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {
@@ -47,9 +62,210 @@ st.markdown(
         flex-direction: column !important;
         flex: 1 1 auto !important;
         min-height: 0 !important;
+        gap: 0.2rem !important;
     }
-    /* 3) 환경 상태(leaf)만 최하단으로 — 브랜드/메뉴는 상단 유지 */
-    .st-key-sidebar_health { margin-top: auto !important; }
+    section[data-testid="stSidebar"] p,
+    section[data-testid="stSidebar"] label {
+        font-size: 0.92rem;
+        color: #374151;
+    }
+    /* 사이드바 네비게이션 링크 & 활성 필 */
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a {
+        border-radius: 8px !important;
+        padding: 0.42rem 0.65rem !important;
+        border: 1px solid transparent !important;
+        transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a:hover {
+        background-color: #F3F4F6 !important;
+        color: #111827 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a[aria-current="page"] {
+        background-color: #ECEEF2 !important;
+        border-color: #E5E7EB !important;
+        color: #111827 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] * {
+        font-size: 0.94rem !important;
+        font-weight: 500 !important;
+        color: #374151 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a[aria-current="page"] * {
+        font-weight: 600 !important;
+        color: #111827 !important;
+    }
+    .jm-sidebar-brand {
+        font-size: 1.08rem;
+        font-weight: 700;
+        color: #111827;
+        letter-spacing: -0.02em;
+        margin: 0 0 2px 0;
+    }
+    .jm-sidebar-sub {
+        font-size: 0.78rem;
+        color: #6B7280;
+        margin: 0 0 4px 0;
+    }
+    .jm-sidebar-section {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #6B7280;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 0.65rem 0.65rem 0.2rem 0.65rem;
+        margin: 0;
+    }
+    .st-key-sidebar_health {
+        margin-top: auto !important;
+        padding-top: 0.5rem;
+    }
+    .jm-health-title {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #6B7280;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        margin-bottom: 0.45rem;
+    }
+    .jm-health-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.82rem;
+        color: #374151;
+        padding: 2px 0;
+    }
+    .jm-health-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+    }
+
+    /* 3) KPI 메트릭 카드: 1px #E5E7EB 보더 + tabular-nums */
+    [data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E5E7EB;
+        border-radius: 10px;
+        padding: 14px 16px;
+        box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
+        transition: border-color 0.15s ease;
+    }
+    [data-testid="stMetric"]:hover {
+        border-color: #D1D5DB;
+    }
+    [data-testid="stMetricLabel"] p {
+        color: #6B7280 !important;
+        font-size: 0.82rem !important;
+        font-weight: 500 !important;
+    }
+    [data-testid="stMetricValue"] {
+        color: #111827 !important;
+        font-weight: 700 !important;
+        font-variant-numeric: tabular-nums !important;
+        letter-spacing: -0.02em;
+    }
+    [data-testid="stMetricDelta"] {
+        font-variant-numeric: tabular-nums !important;
+    }
+
+    /* 4) 버튼: 정제된 #111827 프라이머리 & 모노크롬 세컨더리 */
+    button[kind="primary"],
+    button[data-testid="stBaseButton-primary"],
+    button[data-testid="stBaseButton-primaryFormSubmit"] {
+        background-color: #111827 !important;
+        color: #FFFFFF !important;
+        border: 1px solid #111827 !important;
+        border-radius: 8px !important;
+        font-weight: 600 !important;
+        transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    button[kind="primary"]:hover,
+    button[data-testid="stBaseButton-primary"]:hover,
+    button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+        background-color: #1F2937 !important;
+        border-color: #1F2937 !important;
+        box-shadow: 0 1px 3px rgba(17, 24, 39, 0.12);
+    }
+    button[kind="secondary"],
+    button[data-testid="stBaseButton-secondary"],
+    a[data-testid="stBaseLinkButton-secondary"] {
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        border: 1px solid #E5E7EB !important;
+        border-radius: 8px !important;
+        font-weight: 500 !important;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+    }
+    button[kind="secondary"]:hover,
+    button[data-testid="stBaseButton-secondary"]:hover,
+    a[data-testid="stBaseLinkButton-secondary"]:hover {
+        background-color: #F9FAFB !important;
+        border-color: #D1D5DB !important;
+    }
+
+    /* 5) 카드 컨테이너 (칸반 / 매칭 카드 등 border=True 컨테이너) */
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E5E7EB !important;
+        border-radius: 10px !important;
+        box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    [data-testid="stVerticalBlockBorderWrapper"]:hover {
+        border-color: #D1D5DB !important;
+        box-shadow: 0 2px 6px rgba(17, 24, 39, 0.05);
+    }
+
+    /* 6) 칸반 보드 컬럼 헤더 & 카드 타이포그래피 */
+    .jm-kanban-col-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        margin-bottom: 10px;
+        background-color: #F9FAFB;
+        border: 1px solid #E5E7EB;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        font-weight: 600;
+        color: #111827;
+    }
+    .jm-kanban-count {
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: #6B7280;
+        background-color: #FFFFFF;
+        border: 1px solid #E5E7EB;
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-variant-numeric: tabular-nums;
+    }
+    .jm-kanban-company {
+        font-size: 0.92rem;
+        font-weight: 600;
+        color: #111827;
+        line-height: 1.35;
+        margin: 0;
+        word-break: keep-all;
+    }
+    .jm-kanban-position {
+        font-size: 0.80rem;
+        color: #6B7280;
+        line-height: 1.35;
+        margin: 2px 0 0 0;
+        word-break: keep-all;
+    }
+    .jm-kanban-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #F3F4F6;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -109,25 +325,34 @@ def _clear_preview_state() -> None:
 # ---------------------------------------------------------------------------
 # 상태 배지 / D-day / 공고 상세 모달 (목록 행 선택 시 오픈)
 # ---------------------------------------------------------------------------
-_STATUS_COLORS = {
-    "interest": "#5B6B8C",
-    "applied": "#1B2A4A",
-    "document_pass": "#0F766E",
-    "interview": "#B45309",
-    "final_pass": "#15803D",
-    "rejected": "#B91C1C",
-    "hold": "#6B7280",
-    "closed": "#9CA3AF",
+# 상태별 (RGB 튜플, 6px 도트 색, 고대비 다크 텍스트 색) — Linear 스타일 소프트 틴트 필
+_STATUS_STYLES: dict[str, tuple[tuple[int, int, int], str, str]] = {
+    "interest": ((71, 85, 105), "#475569", "#1E293B"),
+    "applied": ((37, 99, 235), "#2563EB", "#1E3A8A"),
+    "document_pass": ((13, 148, 136), "#0D9488", "#115E59"),
+    "interview": ((217, 119, 6), "#D97706", "#92400E"),
+    "final_pass": ((22, 163, 74), "#16A34A", "#166534"),
+    "rejected": ((220, 38, 38), "#DC2626", "#991B1B"),
+    "hold": ((107, 114, 128), "#6B7280", "#374151"),
+    "closed": ((156, 163, 175), "#9CA3AF", "#4B5563"),
 }
 
 
 def _status_badge(status: str) -> str:
-    """상태 코드 → 색상 배지 HTML (st.markdown unsafe_allow_html=True 용)."""
-    label = service.STATUS_LABELS.get(status, status or "—")
-    color = _STATUS_COLORS.get(status, "#6B7280")
+    """상태 코드 → Linear 스타일 소프트 틴트 + 6px 도트 배지 HTML."""
+    label = escape(str(service.STATUS_LABELS.get(status, status or "—")))
+    (r, g, b), dot, fg = _STATUS_STYLES.get(
+        status, ((107, 114, 128), "#6B7280", "#374151")
+    )
     return (
-        f"<span style='background:{color};color:#fff;padding:2px 10px;"
-        f"border-radius:10px;font-size:0.85rem;font-weight:600;'>{label}</span>"
+        f"<span style='display:inline-flex;align-items:center;gap:6px;"
+        f"background:rgba({r},{g},{b},0.10);color:{fg};"
+        f"border:1px solid rgba({r},{g},{b},0.24);"
+        f"padding:2px 9px;border-radius:999px;font-size:0.78rem;"
+        f"font-weight:600;line-height:1.4;white-space:nowrap;'>"
+        f"<span style='width:6px;height:6px;border-radius:50%;"
+        f"background:{dot};display:inline-block;flex-shrink:0;'></span>"
+        f"{label}</span>"
     )
 
 
@@ -229,16 +454,23 @@ def _render_job_detail_dialog(record: dict) -> None:
 # 사이드바: 환경 상태 (읽기 전용)
 # ---------------------------------------------------------------------------
 def _render_health_content() -> None:
-    """환경 상태 — SaaS/Admin 풋터 스타일 (상태 점 표시)."""
+    """환경 상태 — Clean Workspace 풋터 스타일 (6px 상태 도트)."""
     h = service.health()
     items = [
         ("AI 분석 (Gemini)", bool(h.get("gemini"))),
         ("데이터 (Google Sheets)", bool(h.get("sheets_id") and h.get("credentials_file"))),
         ("알림 (Slack)", bool(h.get("slack"))),
     ]
-    st.markdown("##### 환경 상태")
-    lines = [f"{'🟢' if ok else '🔴'} {label}" for label, ok in items]
-    st.markdown("  \n".join(lines))
+    rows_html = "".join(
+        f"<div class='jm-health-row'>"
+        f"<span class='jm-health-dot' style='background:{'#16A34A' if ok else '#DC2626'};'></span>"
+        f"<span>{escape(label)}</span></div>"
+        for label, ok in items
+    )
+    st.markdown(
+        f"<div class='jm-health-title'>환경 상태</div>{rows_html}",
+        unsafe_allow_html=True,
+    )
     st.caption("값은 `.env` / `credentials.json`에서 관리")
 
 
@@ -535,7 +767,13 @@ def _render_kanban_board(records: list[dict], *, online: bool) -> None:
     for col_idx, col_name in enumerate(matching_ui.KANBAN_COLUMNS):
         items = grouped.get(col_name, [])
         with cols[col_idx]:
-            st.markdown(f"#### {col_name} ({len(items)})")
+            st.markdown(
+                f"<div class='jm-kanban-col-header'>"
+                f"<span>{escape(col_name)}</span>"
+                f"<span class='jm-kanban-count'>{len(items)}</span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
             if not items:
                 st.caption("공고 없음")
                 continue
@@ -544,16 +782,19 @@ def _render_kanban_board(records: list[dict], *, online: bool) -> None:
                 deadline_str = _record_deadline_for_badge(rec)
                 dday_info = matching_ui.format_urgent_dday_badge(deadline_str)
                 cur_status = str(rec.get("상태", "") or rec.get("status", "") or "")
+                badge_parts = [dday_info["html"]]
+                if cur_status and cur_status not in {"interest", "applied"}:
+                    badge_parts.append(_status_badge(cur_status))
                 with st.container(border=True):
-                    st.markdown(f"**{info['company']}**")
-                    st.caption(info["position"])
-                    badge_parts = [dday_info["html"]]
-                    if cur_status and cur_status not in {"interest", "applied"}:
-                        badge_parts.append(_status_badge(cur_status))
-                    st.markdown(" ".join(badge_parts), unsafe_allow_html=True)
+                    st.markdown(
+                        f"<div class='jm-kanban-company'>{escape(info['company'])}</div>"
+                        f"<div class='jm-kanban-position'>{escape(info['position'])}</div>"
+                        f"<div class='jm-kanban-meta'>{''.join(badge_parts)}</div>",
+                        unsafe_allow_html=True,
+                    )
                     if online:
                         if st.button(
-                            "📋 상세",
+                            "상세 보기",
                             key=f"kanban_det_{col_idx}_{item_idx}",
                             width="stretch",
                         ):
@@ -863,8 +1104,16 @@ def _lookup_row(rows: list[dict], url: str) -> dict | None:
 
 
 def _new_badge() -> str:
-    return ("<span style='background:#2563eb;color:#fff;padding:2px 10px;"
-            "border-radius:10px;font-size:0.85rem;font-weight:700;'>신규</span>")
+    return (
+        "<span style='display:inline-flex;align-items:center;gap:6px;"
+        "background:rgba(37,99,235,0.10);color:#1D4ED8;"
+        "border:1px solid rgba(37,99,235,0.24);"
+        "padding:2px 9px;border-radius:999px;font-size:0.78rem;"
+        "font-weight:600;line-height:1.4;white-space:nowrap;'>"
+        "<span style='width:6px;height:6px;border-radius:50%;"
+        "background:#2563EB;display:inline-block;flex-shrink:0;'></span>"
+        "신규</span>"
+    )
 
 
 def _render_platform_status(platform_counts: list[dict]) -> None:
@@ -1813,16 +2062,19 @@ _nav = st.navigation(_pages, position="hidden")  # 기본 메뉴 숨김 → 아�
 
 with st.sidebar:
     # 상단 고정: 브랜드 + 메뉴
-    st.markdown("## 💼 JobMate AI")
-    st.caption("채용 공고 수집·관리·알림")
+    st.markdown(
+        "<div class='jm-sidebar-brand'>💼 JobMate AI</div>"
+        "<div class='jm-sidebar-sub'>채용 공고 수집·관리·알림</div>",
+        unsafe_allow_html=True,
+    )
     st.divider()
     st.page_link(_pages[0])           # 대시보드
-    st.markdown("**채용공고**")
+    st.markdown("<div class='jm-sidebar-section'>채용공고</div>", unsafe_allow_html=True)
     st.page_link(_pages[1])           # 수집
     st.page_link(_pages[2])           # 목록
     st.page_link(_pages[5])           # 이력서 매칭
     st.page_link(_pages[6])           # 면접 준비
-    st.markdown("**알림 · 관리**")
+    st.markdown("<div class='jm-sidebar-section'>알림 · 관리</div>", unsafe_allow_html=True)
     st.page_link(_pages[3])           # 마감 알림
     st.page_link(_pages[4])           # 지원상태 변경
     # 하단 고정: 환경 상태 (CSS margin-top:auto로 사이드바 최하단)
