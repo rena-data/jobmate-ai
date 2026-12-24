@@ -1,10 +1,13 @@
-# JobMate AI 테마 B — 라이트 본문 + 네이비 사이드바
+# JobMate AI — Clean Productivity Workspace (Linear / Notion / Wanted)
 [theme]
 base = "light"
-primaryColor = "#1B2A4A"
+primaryColor = "#111827"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F9FAFB"
+textColor = "#111827"
 
 [theme.sidebar]
-backgroundColor = "#1B2A4A"
-secondaryBackgroundColor = "#22335A"
-textColor = "#E8ECF5"
-primaryColor = "#9FB3DD"
+backgroundColor = "#F9FAFB"
+secondaryBackgroundColor = "#F3F4F6"
+textColor = "#111827"
+primaryColor = "#111827"
