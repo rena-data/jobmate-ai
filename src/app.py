@@ -321,6 +321,10 @@ DEFAULTS = {
     "match_status_overrides": {},   # 매칭 카드 원클릭 상태 변경 반영(세션 표시용)
     "interview_prep_result": None,  # 직전 면접 준비 가이드 생성 결과
     "ab_compare_result": None,      # 직전 이력서 A/B 비교 결과
+    "coach_tailor_result": None,    # 직전 맞춤 이력서 리라이트 결과
+    "coach_ab_records": None,       # 이력서 버전 A/B 합격률 트래커 이력(세션 편집용)
+    "coach_ab_is_demo": False,      # A/B 트래커에 표시 중인 데이터가 데모 샘플인지 여부
+    "coach_star_result": None,      # 직전 STAR 모의면접 채점 결과
 }
 for _k, _v in DEFAULTS.items():
     st.session_state.setdefault(_k, _v)
@@ -2067,6 +2071,455 @@ def _render_interview_prep_tab() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 탭 8: 맞춤 이력서 코치 & STAR 모의면접
+# ---------------------------------------------------------------------------
+def _resolve_coach_jobs(source_key: str) -> list[dict]:
+    """코치/모의면접 탭에서 사용할 공고 목록을 오프라인/온라인 환경에 맞춰 로드한다."""
+    source_options = ["샘플 공고 (오프라인 데모)", "Google Sheets 저장 공고"]
+    if st.session_state.match_results:
+        source_options.insert(0, "직전 매칭 결과 공고")
+
+    selected_source = st.radio(
+        "대상 공고 소스",
+        source_options,
+        horizontal=True,
+        key=source_key,
+    )
+
+    if selected_source == "직전 매칭 결과 공고":
+        jobs = [item.get("job") or {} for item in (st.session_state.match_results or [])]
+        st.caption(f"직전 매칭 결과 공고 {len(jobs)}건을 불러왔습니다.")
+        return jobs
+
+    if selected_source == "Google Sheets 저장 공고":
+        if (
+            st.session_state.match_sheet_rows is None
+            and st.session_state.match_sheet_error is None
+        ):
+            try:
+                with st.spinner("Google Sheets 공고 불러오는 중…"):
+                    st.session_state.match_sheet_rows = service.list_jobs(online=True)
+            except Exception as e:
+                st.session_state.match_sheet_rows = []
+                st.session_state.match_sheet_error = str(e)
+        if st.session_state.match_sheet_error:
+            st.warning(
+                f"Google Sheets 연결 실패로 오프라인 샘플 공고를 대신 사용합니다: "
+                f"{st.session_state.match_sheet_error}"
+            )
+            return list(matching_ui.SAMPLE_JOBS)
+        rows = st.session_state.match_sheet_rows or []
+        if rows:
+            st.caption(f"Google Sheets에서 {len(rows)}건의 공고를 불러왔습니다.")
+            return rows
+        st.info("Google Sheets에 공고가 없어 오프라인 샘플 공고를 표시합니다.")
+        return list(matching_ui.SAMPLE_JOBS)
+
+    st.caption(f"오프라인 데모용 샘플 공고 {len(matching_ui.SAMPLE_JOBS)}건을 불러왔습니다.")
+    return list(matching_ui.SAMPLE_JOBS)
+
+
+def _render_resume_rewriter_section() -> None:
+    """맞춤 이력서 리라이터 서브탭."""
+    st.markdown("#### 📝 JD 맞춤 이력서 불릿 리라이터 & 커버레터 코치")
+    st.caption(
+        "대상 공고(JD)와 이력서를 비교해 일치 스킬·누락 핵심 키워드를 추출하고, "
+        "한국어 경력기술서 불릿 리라이트와 커버레터 초안을 생성합니다."
+    )
+
+    matching_ui.init_widget_from_shared_text(
+        st.session_state,
+        shared_key="shared_resume_text",
+        widget_key="coach_resume_input",
+    )
+
+    c_hdr, c_btn = st.columns([4, 1.6])
+    with c_hdr:
+        st.markdown("##### 1. 내 이력서 / 경력기술서")
+    with c_btn:
+        if st.button("📝 샘플 이력서 채우기", key="coach_fill_sample_resume", width="stretch"):
+            st.session_state.shared_resume_text = matching_ui.SAMPLE_RESUME_TEXT
+            st.session_state.coach_resume_input = matching_ui.SAMPLE_RESUME_TEXT
+            st.rerun()
+
+    resume_text = st.text_area(
+        "이력서 텍스트 (이력서 매칭·면접 준비 탭과 자동 동기화)",
+        key="coach_resume_input",
+        on_change=matching_ui.sync_shared_text_from_widget,
+        kwargs={
+            "state": st.session_state,
+            "shared_key": "shared_resume_text",
+            "widget_key": "coach_resume_input",
+        },
+        height=170,
+        placeholder="보유 기술, 프로젝트 경험, 정량 성과를 입력하세요.",
+    )
+    st.session_state.shared_resume_text = resume_text
+
+    st.markdown("##### 2. 타겟 공고 선택")
+    jobs = _resolve_coach_jobs("coach_rewriter_source")
+    labels = [
+        f"{matching_ui.extract_job_display_fields(j)['company']} · "
+        f"{matching_ui.extract_job_display_fields(j)['position']}"
+        for j in jobs
+    ]
+    sel_idx = st.selectbox(
+        "리라이트 대상 공고",
+        options=list(range(len(jobs))),
+        format_func=lambda i: labels[i],
+        key="coach_rewriter_job_idx",
+    )
+
+    use_gemini = st.toggle(
+        "Gemini AI 리라이트 보강 사용 (체크 해제 시 오프라인 결정적 생성 $0)",
+        value=False,
+        key="coach_rewriter_use_gemini",
+    )
+    if use_gemini and not service.health().get("gemini"):
+        st.caption("⚠️ `GEMINI_API_KEY`가 없어 오프라인 결정적 생성($0)으로 자동 폴백됩니다.")
+
+    if st.button("✨ 맞춤 불릿 & 커버레터 생성", type="primary", key="coach_tailor_run"):
+        if not (resume_text or "").strip():
+            st.warning("이력서 텍스트를 입력하거나 '샘플 이력서 채우기'를 눌러주세요.")
+        else:
+            try:
+                with st.spinner("JD 맞춤 이력서 리라이트 생성 중…"):
+                    st.session_state.coach_tailor_result = service.tailor_resume_for_job(
+                        resume_text,
+                        jobs[sel_idx],
+                        use_gemini=use_gemini,
+                    )
+            except Exception as e:
+                st.error(f"리라이트 생성 실패: {e}")
+
+    res = st.session_state.coach_tailor_result
+    if not res:
+        return
+
+    st.divider()
+    c_t, c_b = st.columns([4, 2])
+    with c_t:
+        st.markdown(f"#### {res['company']} · {res['position']}")
+        st.caption(f"직군 분류: {res['role']}")
+    with c_b:
+        badges = " ".join(
+            [
+                matching_ui.render_score_badge_html(res["match_score"]),
+                matching_ui.render_source_badge_html(res["source"]),
+            ]
+        )
+        st.markdown(f"<div style='text-align:right;'>{badges}</div>", unsafe_allow_html=True)
+
+    sc1, sc2 = st.columns(2)
+    with sc1:
+        st.markdown("**일치 핵심 스킬**")
+        st.markdown(
+            matching_ui.render_skill_badges_html(
+                res["matched_skills"], kind="matched", empty_text="직접 일치 스킬 없음"
+            ),
+            unsafe_allow_html=True,
+        )
+    with sc2:
+        st.markdown("**누락 고우선순위 키워드 (필수 · 우대)**")
+        st.markdown(
+            matching_ui.render_skill_badges_html(
+                res["missing_high_priority_keywords"],
+                kind="missing",
+                empty_text="핵심 누락 키워드 없음",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("##### ✍️ 경력기술서 맞춤 불릿 리라이트")
+    for item in res["rewritten_bullets"]:
+        with st.container(border=True):
+            st.markdown(f"**[{item['focus']}]**")
+            st.write(item["rewritten"])
+            if item.get("original_hint"):
+                st.caption(f"근거: {item['original_hint']}")
+
+    st.markdown("##### 💌 맞춤 커버레터 초안")
+    with st.container(border=True):
+        st.write(res["cover_letter_draft"])
+
+    if res.get("keyword_integration_tips"):
+        st.markdown("##### 💡 키워드 반영 전략")
+        for tip in res["keyword_integration_tips"]:
+            st.markdown(f"- {tip}")
+
+    fname = f"tailored_resume_{_safe_filename_part(res.get('company', ''))}.md"
+    st.download_button(
+        "📥 맞춤 리라이트 리포트 다운로드 (.md)",
+        data=res["markdown_output"].encode("utf-8"),
+        file_name=fname,
+        mime="text/markdown",
+        key="coach_tailor_download_md",
+    )
+
+
+def _render_ab_pass_rate_section() -> None:
+    """이력서 버전별 A/B 합격률 트래커 서브탭."""
+    st.markdown("#### 📊 이력서 버전 A/B 합격률 트래커")
+    st.caption(
+        "이력서 버전(`v1`, `v2` 등)별 지원 결과(`서류합격`, `면접`, `최종합격`, `불합격`)를 "
+        "누적 퍼널 기준으로 집계해 어떤 버전이 서류·면접 통과에 유리한지 추적합니다."
+    )
+
+    if st.session_state.coach_ab_records is None:
+        st.session_state.coach_ab_records = []
+        st.session_state.coach_ab_is_demo = False
+
+    c_load1, c_load2, c_load3, _ = st.columns([1.8, 1.9, 1.1, 2.2])
+    with c_load1:
+        if st.button("🧪 데모 샘플 불러오기", key="ab_load_sample"):
+            st.session_state.coach_ab_records = [dict(r) for r in service.SAMPLE_AB_APPLICATIONS]
+            st.session_state.coach_ab_is_demo = True
+            st.rerun()
+    with c_load2:
+        if st.button("🔄 Google Sheets 이력 동기화", key="ab_load_sheets"):
+            try:
+                rows = service.list_jobs(online=True)
+                if rows:
+                    st.session_state.coach_ab_records = [
+                        {
+                            "company": r.get("회사명", ""),
+                            "position": r.get("포지션", ""),
+                            "resume_version": r.get("이력서버전") or r.get("버전") or "v1",
+                            "status": r.get("상태", ""),
+                        }
+                        for r in rows
+                    ]
+                    st.session_state.coach_ab_is_demo = False
+                    st.toast(f"Google Sheets에서 {len(rows)}건을 불러왔습니다.", icon="✅")
+                    st.rerun()
+                else:
+                    st.info("Google Sheets에 저장된 공고가 없어 현재 데이터를 유지합니다.")
+            except Exception as e:
+                st.warning(f"Google Sheets 미연동(오프라인 모드): {e}")
+    with c_load3:
+        if st.button("🗑️ 초기화", key="ab_clear_records"):
+            st.session_state.coach_ab_records = []
+            st.session_state.coach_ab_is_demo = False
+            st.rerun()
+
+    if st.session_state.coach_ab_is_demo:
+        st.caption(
+            "ⓘ 현재 **오프라인 데모 샘플**을 표시 중입니다. 실제 지원 결과를 추가하면 데모 샘플은 자동으로 비워집니다."
+        )
+
+    with st.expander("➕ 지원 결과 1건 추가", expanded=False):
+        with st.form("ab_add_record_form"):
+            ac1, ac2, ac3, ac4 = st.columns([2, 2, 1.2, 1.5])
+            new_comp = ac1.text_input("회사명", placeholder="예: 에이아이랩")
+            new_pos = ac2.text_input("포지션", placeholder="예: AI Engineer")
+            new_ver = ac3.text_input("이력서 버전", value="v2")
+            new_st = ac4.selectbox(
+                "진행 상태",
+                ["서류합격", "면접", "최종합격", "불합격", "지원완료"],
+            )
+            if st.form_submit_button("이력 추가", type="primary"):
+                if st.session_state.coach_ab_is_demo:
+                    st.session_state.coach_ab_records = []
+                    st.session_state.coach_ab_is_demo = False
+                st.session_state.coach_ab_records.append(
+                    {
+                        "company": new_comp.strip() or "(회사 미상)",
+                        "position": new_pos.strip() or "(포지션 미상)",
+                        "resume_version": new_ver.strip() or "v1",
+                        "status": new_st,
+                    }
+                )
+                st.rerun()
+
+    records = st.session_state.coach_ab_records or []
+    analytics = service.compute_resume_ab_pass_rates(records)
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("집계 지원 건수", f"{analytics['total_applications']}건")
+    k2.metric("전체 서류 통과율", f"{analytics['overall_document_pass_rate']}%")
+    k3.metric("전체 면접 진입률", f"{analytics['overall_interview_rate']}%")
+    k4.metric("우세 이력서 버전", analytics["best_version"] or "—")
+
+    st.info(f"📈 A/B 분석 인사이트 — {analytics['insight']}")
+
+    versions = analytics["versions"]
+    if versions:
+        table_rows = [
+            {
+                "이력서 버전": v["version"],
+                "지원 수": v["total_applied"],
+                "서류 통과": f"{v['document_pass_count']}건 ({v['document_pass_rate']}%)",
+                "면접 진입": f"{v['interview_count']}건 ({v['interview_rate']}%)",
+                "최종 합격": f"{v['final_pass_count']}건 ({v['final_pass_rate']}%)",
+                "불합격": f"{v['rejected_count']}건 ({v['rejection_rate']}%)",
+            }
+            for v in versions
+        ]
+        st.dataframe(table_rows, width="stretch", hide_index=True)
+
+        chart_df = pd.DataFrame(
+            {
+                "버전": [v["version"] for v in versions],
+                "서류 통과율(%)": [v["document_pass_rate"] for v in versions],
+                "면접 진입률(%)": [v["interview_rate"] for v in versions],
+                "최종 합격률(%)": [v["final_pass_rate"] for v in versions],
+            }
+        ).set_index("버전")
+        st.bar_chart(chart_df)
+
+    with st.expander(f"원본 지원 이력 보기 ({len(records)}건)", expanded=False):
+        st.dataframe(records, width="stretch", hide_index=True)
+
+
+def _render_star_mock_interview_section() -> None:
+    """STAR 모의면접 채점 및 꼬리질문 코치 서브탭."""
+    st.markdown("#### 🎯 STAR 모의면접 평가 & 꼬리질문 코치")
+    st.caption(
+        "면접 답변 초안을 STAR 프레임워크(Situation · Task · Action · Result, 각 25점 / 총 100점)로 "
+        "채점하고, 누락 요소를 겨냥한 면접관 꼬리질문과 개선 가이드를 제공합니다."
+    )
+
+    jobs = _resolve_coach_jobs("coach_star_source")
+    labels = [
+        f"{matching_ui.extract_job_display_fields(j)['company']} · "
+        f"{matching_ui.extract_job_display_fields(j)['position']}"
+        for j in jobs
+    ]
+    sel_idx = st.selectbox(
+        "모의면접 대상 공고",
+        options=list(range(len(jobs))),
+        format_func=lambda i: labels[i],
+        key="coach_star_job_idx",
+    )
+
+    q_preset = st.selectbox(
+        "예상 면접 질문 선택",
+        options=list(service.SAMPLE_MOCK_QUESTIONS) + ["직접 입력"],
+        key="coach_star_q_preset",
+    )
+    if q_preset == "직접 입력":
+        question_text = st.text_input(
+            "면접 질문 직접 입력",
+            key="coach_star_q_custom",
+            placeholder="예: 가장 도전적이었던 기술 문제와 해결 과정을 설명해주세요.",
+        )
+    else:
+        question_text = q_preset
+
+    if "coach_star_answer_input" not in st.session_state:
+        st.session_state.coach_star_answer_input = ""
+
+    sb1, sb2, _ = st.columns([1.6, 1.8, 3])
+    with sb1:
+        if st.button("✅ 강한 답변 예시 채우기", key="star_fill_strong"):
+            st.session_state.coach_star_answer_input = service.SAMPLE_STRONG_STAR_ANSWER
+            st.rerun()
+    with sb2:
+        if st.button("⚠️ 보완 필요 예시 채우기", key="star_fill_weak"):
+            st.session_state.coach_star_answer_input = service.SAMPLE_WEAK_STAR_ANSWER
+            st.rerun()
+
+    answer_text = st.text_area(
+        "내 답변 초안",
+        key="coach_star_answer_input",
+        height=180,
+        placeholder="상황(S) → 과제(T) → 행동(A) → 정량 결과(R) 흐름으로 답변 초안을 작성해보세요.",
+    )
+
+    use_gemini = st.toggle(
+        "Gemini AI 심층 STAR 평가 사용 (체크 해제 시 오프라인 루브릭 채점 $0)",
+        value=False,
+        key="coach_star_use_gemini",
+    )
+    if use_gemini and not service.health().get("gemini"):
+        st.caption("⚠️ `GEMINI_API_KEY`가 없어 오프라인 루브릭 채점($0)으로 자동 폴백됩니다.")
+
+    if st.button("🎯 STAR 채점 & 꼬리질문 생성", type="primary", key="coach_star_run"):
+        if not (answer_text or "").strip():
+            st.warning("답변 초안을 입력하거나 상단의 예시 채우기 버튼을 눌러주세요.")
+        else:
+            try:
+                with st.spinner("STAR 프레임워크 평가 및 꼬리질문 생성 중…"):
+                    st.session_state.coach_star_result = service.evaluate_star_answer(
+                        jobs[sel_idx],
+                        question_text,
+                        answer_text,
+                        use_gemini=use_gemini,
+                    )
+            except Exception as e:
+                st.error(f"STAR 평가 실패: {e}")
+
+    ev = st.session_state.coach_star_result
+    if not ev:
+        return
+
+    st.divider()
+    h1, h2 = st.columns([4, 2])
+    with h1:
+        st.markdown(f"#### 평가 결과 · {ev['company']} ({ev['position']})")
+        st.caption(f"Q. {ev['question']}")
+    with h2:
+        badges = " ".join(
+            [
+                matching_ui.render_score_badge_html(ev["total_score"]),
+                matching_ui.render_source_badge_html(ev["source"]),
+            ]
+        )
+        st.markdown(f"<div style='text-align:right;'>{badges}</div>", unsafe_allow_html=True)
+
+    # 4컬럼 STAR 점수 카드
+    cols = st.columns(4)
+    for col, comp in zip(cols, ("Situation", "Task", "Action", "Result")):
+        info = ev["component_feedback"][comp]
+        with col:
+            with st.container(border=True):
+                st.metric(info["label"], f"{info['score']} / 25", delta=info["status"])
+                st.progress(info["score"] / 25.0)
+                st.caption(info["feedback"])
+
+    if ev["missing_components"]:
+        missing_str = ", ".join(ev["missing_components"])
+        st.warning(f"보완이 시급한 STAR 요소가 감지되었습니다: **{missing_str}**")
+    else:
+        st.success(f"STAR 4요소가 균형 있게 포함되었습니다! (종합 등급: {ev['grade']})")
+
+    st.markdown("##### 💬 예상 꼬리질문 (면접관 심층 검증)")
+    for idx, fup in enumerate(ev["follow_up_questions"], start=1):
+        with st.container(border=True):
+            st.markdown(f"**Q{idx}. [{fup['target_area']}]** {fup['question']}")
+            st.caption(f"면접관 의도: {fup['intent']}")
+
+    st.markdown("##### 💡 구체적 개선 팁")
+    for tip in ev["improvement_tips"]:
+        st.markdown(f"- {tip}")
+
+    with st.expander("📋 STAR 답변 리라이트 템플릿", expanded=False):
+        st.code(ev["star_rewrite_guide"], language="text")
+
+
+def _render_career_coach_tab() -> None:
+    st.subheader("✨ 맞춤 이력서 코치 & STAR 모의면접")
+    st.caption(
+        "JD 맞춤 경력기술서 리라이트, 이력서 버전 A/B 서류·면접 합격률 추적, "
+        "STAR 모의면접 채점과 꼬리질문 훈련을 한 워크스페이스에서 수행합니다."
+    )
+
+    tab_rewrite, tab_ab, tab_star = st.tabs(
+        [
+            "📝 맞춤 이력서 리라이터",
+            "📊 이력서 A/B 합격률 트래커",
+            "🎯 STAR 모의면접 코치",
+        ]
+    )
+    with tab_rewrite:
+        _render_resume_rewriter_section()
+    with tab_ab:
+        _render_ab_pass_rate_section()
+    with tab_star:
+        _render_star_mock_interview_section()
+
+
+# ---------------------------------------------------------------------------
 # 메인 — 좌측 사이드바: 브랜드(상단) → 메뉴(일반 링크) → 환경 상태(최하단)
 # ---------------------------------------------------------------------------
 _pages = [
@@ -2077,6 +2530,7 @@ _pages = [
     st.Page(_render_status_tab, title="지원상태 변경", icon="✏️", url_path="status"),
     st.Page(_render_matching_tab, title="이력서 매칭", icon="🎯", url_path="matching"),
     st.Page(_render_interview_prep_tab, title="면접 준비", icon="🎤", url_path="interview-prep"),
+    st.Page(_render_career_coach_tab, title="이력서 코치 · 모의면접", icon="✨", url_path="career-coach"),
 ]
 _nav = st.navigation(_pages, position="hidden")  # 기본 메뉴 숨김 → 아래 page_link로 직접 배치
 
@@ -2094,6 +2548,7 @@ with st.sidebar:
     st.page_link(_pages[2])           # 목록
     st.page_link(_pages[5])           # 이력서 매칭
     st.page_link(_pages[6])           # 면접 준비
+    st.page_link(_pages[7])           # 이력서 코치 · 모의면접
     st.markdown("<div class='jm-sidebar-section'>알림 · 관리</div>", unsafe_allow_html=True)
     st.page_link(_pages[3])           # 마감 알림
     st.page_link(_pages[4])           # 지원상태 변경
