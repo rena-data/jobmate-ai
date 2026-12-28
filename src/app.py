@@ -686,16 +686,73 @@ def _render_collect_tab() -> None:
         st.success(st.session_state.last_saved)
         st.session_state.last_saved = None
 
-    with st.form("collect_form"):
-        url = st.text_input(
-            "채용 공고 URL",
-            placeholder="https://www.wanted.co.kr/wd/...",
-        )
-        submitted = st.form_submit_button("수집", type="primary")
-    st.caption("ⓘ 수집 시 Playwright 브라우저 창이 잠깐 열립니다 (로컬 전용). 10~30초 소요될 수 있습니다.")
+    tab_url, tab_paste = st.tabs(
+        [
+            "🔗 URL 자동 수집",
+            "📋 텍스트 붙여넣기 수집 (로켓펀치·WAF 사이트)",
+        ]
+    )
 
-    if submitted:
-        _handle_collect(url)
+    with tab_url:
+        with st.form("collect_form"):
+            url = st.text_input(
+                "채용 공고 URL",
+                placeholder="https://www.wanted.co.kr/wd/...",
+            )
+            submitted = st.form_submit_button("수집", type="primary")
+        st.caption(
+            "ⓘ 수집 시 Playwright 브라우저 창이 잠깐 열립니다 (로컬 전용). 10~30초 소요될 수 있습니다."
+        )
+
+        if submitted:
+            _handle_collect(url)
+
+    with tab_paste:
+        st.caption(
+            "ⓘ 로켓펀치·점핏 등 봇 차단(WAF)이나 로그인이 필요한 사이트의 공고 본문을 복사해 "
+            "붙여넣으면 오프라인 규칙 파서로 즉시 구조화해 아래 미리보기·저장 파이프라인에 불러옵니다."
+        )
+        with st.form("paste_collect_form"):
+            raw_text = st.text_area(
+                "채용 공고 본문 텍스트 *",
+                height=240,
+                placeholder=(
+                    "예시:\n"
+                    "[주식회사 에이아이랩] 백엔드 엔지니어 (Python)\n\n"
+                    "주요업무\n"
+                    "- FastAPI 기반 API 서버 설계 및 운영\n\n"
+                    "자격요건\n"
+                    "- Python 실무 경력 2년 이상\n\n"
+                    "우대사항\n"
+                    "- AWS, Docker 운영 경험\n\n"
+                    "마감일: 2026-06-30"
+                ),
+            )
+            c1, c2, c3 = st.columns([2, 1.5, 1.5])
+            with c1:
+                paste_url = st.text_input(
+                    "원본 공고 URL (선택)",
+                    placeholder="https://www.rocketpunch.com/jobs/...",
+                )
+            with c2:
+                company_hint = st.text_input(
+                    "회사명 (선택 · 비우면 자동 추출)",
+                    placeholder="예: 에이아이랩",
+                )
+            with c3:
+                position_hint = st.text_input(
+                    "포지션명 (선택 · 비우면 자동 추출)",
+                    placeholder="예: 백엔드 엔지니어",
+                )
+            paste_submitted = st.form_submit_button("📋 텍스트 파싱 후 미리보기", type="primary")
+
+        if paste_submitted:
+            _handle_paste_collect(
+                raw_text=raw_text,
+                source_url=paste_url,
+                company_hint=company_hint,
+                position_hint=position_hint,
+            )
 
     if st.session_state.pending_post is not None:
         _render_preview_and_save()
@@ -824,6 +881,56 @@ def _render_autocollect_result(res) -> None:
             f"중복 {res.duplicate} / 실패 {res.failed}")
 
 
+def _seed_pending_post(post_dict: dict, meta: dict) -> None:
+    """수집/파싱된 공고 dict와 메타 정보를 미리보기/편집 위젯 세션 상태에 시드한다."""
+    st.session_state.pending_post = post_dict
+    st.session_state.pending_meta = meta
+    # 편집 위젯 시드 (value= 대신 session_state로 초기화하여 경고 방지)
+    for f in EDIT_FIELDS:
+        st.session_state[f"edit_{f}"] = post_dict.get(f) or ""
+    st.session_state["edit_deadline_type"] = post_dict.get("deadline_type") or "unknown"
+
+
+def _handle_paste_collect(
+    *,
+    raw_text: str,
+    source_url: str = "",
+    company_hint: str = "",
+    position_hint: str = "",
+) -> None:
+    _clear_preview_state()
+    try:
+        parsed = service.collect_from_pasted_text(
+            raw_text,
+            source_url=source_url,
+            company_hint=company_hint,
+            position_hint=position_hint,
+        )
+    except ValueError as e:
+        st.warning(str(e))
+        return
+    except Exception as e:  # 백스톱: 트레이스백 노출 금지
+        st.error(f"텍스트 파싱 실패: {e}")
+        return
+
+    warnings: list[str] = []
+    if parsed.get("url") and service.is_cached(parsed["url"]):
+        warnings.append(f"⚠ 이미 로컬 캐시에 등록된 URL입니다: {parsed['url']}")
+    if not parsed.get("company") or not parsed.get("position"):
+        warnings.append("회사명 또는 포지션이 비어 있습니다. 아래 미리보기에서 보완 후 저장하세요.")
+
+    platform = parsed.get("source_platform") or "텍스트 붙여넣기"
+    _seed_pending_post(
+        parsed,
+        {
+            "parser_name": f"TextPasteParser ({platform})",
+            "used_fallback": False,
+            "robots_msg": "",
+            "warnings": warnings,
+        },
+    )
+
+
 def _handle_collect(url: str) -> None:
     if not url or not url.strip().startswith("http"):
         st.warning("올바른 URL을 입력해주세요. (http로 시작)")
@@ -851,17 +958,15 @@ def _handle_collect(url: str) -> None:
     else:
         d = asdict(result.post)
         d["deadline_type"] = result.post.deadline_type.value
-        st.session_state.pending_post = d
-        st.session_state.pending_meta = {
-            "parser_name": result.parser_name,
-            "used_fallback": result.used_fallback,
-            "robots_msg": result.robots_msg,
-            "warnings": result.warnings,
-        }
-        # 편집 위젯 시드 (value= 대신 session_state로 초기화하여 경고 방지)
-        for f in EDIT_FIELDS:
-            st.session_state[f"edit_{f}"] = d.get(f) or ""
-        st.session_state["edit_deadline_type"] = d.get("deadline_type") or "unknown"
+        _seed_pending_post(
+            d,
+            {
+                "parser_name": result.parser_name,
+                "used_fallback": result.used_fallback,
+                "robots_msg": result.robots_msg,
+                "warnings": result.warnings,
+            },
+        )
 
 
 def _render_preview_and_save() -> None:
