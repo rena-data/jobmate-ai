@@ -30,6 +30,17 @@ from matcher import (
     rank_jobs,
 )
 from weekly_digest import build_weekly_digest as _build_weekly_digest
+from resume_coach import (
+    SAMPLE_AB_APPLICATIONS,
+    compute_resume_ab_pass_rates as _compute_resume_ab_pass_rates,
+    tailor_resume_for_job as _tailor_resume_for_job,
+)
+from mock_interview import (
+    SAMPLE_MOCK_QUESTIONS,
+    SAMPLE_STRONG_STAR_ANSWER,
+    SAMPLE_WEAK_STAR_ANSWER,
+    evaluate_star_answer as _evaluate_star_answer,
+)
 from parsers.base import (
     JobPost,
     DeadlineType,
@@ -754,3 +765,37 @@ def build_weekly_digest(
 ) -> dict:
     """공고 목록으로 주간 지원 현황 다이제스트(Slack Block Kit + Markdown)를 생성한다."""
     return _build_weekly_digest(jobs, today=today, urgent_days=urgent_days)
+
+
+# ---------------------------------------------------------------------------
+# 맞춤 이력서 코치 · A/B 합격률 트래커 · STAR 모의면접 래퍼
+# ---------------------------------------------------------------------------
+def tailor_resume_for_job(
+    resume_text: str,
+    job_post: dict | JobPost,
+    *,
+    use_gemini: bool = False,
+) -> dict:
+    """대상 공고(JD)에 맞춰 경력기술서 불릿 리라이트와 커버레터 초안을 생성한다."""
+    return _tailor_resume_for_job(resume_text, job_post, use_gemini=use_gemini)
+
+
+def compute_resume_ab_pass_rates(applications: list[dict] | None) -> dict:
+    """이력서 버전별(v1, v2 등) 서류·면접·최종 합격률 A/B 통계를 계산한다."""
+    return _compute_resume_ab_pass_rates(applications)
+
+
+def evaluate_star_answer(
+    job_post: dict | JobPost,
+    question: str,
+    answer_text: str,
+    *,
+    use_gemini: bool = False,
+) -> dict:
+    """지원자 면접 답변 초안을 STAR 프레임워크(0~100점)로 채점하고 꼬리질문을 생성한다."""
+    return _evaluate_star_answer(
+        job_post,
+        question,
+        answer_text,
+        use_gemini=use_gemini,
+    )
