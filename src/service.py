@@ -52,6 +52,7 @@ from parsers.saramin import SaraminParser
 from parsers.jobkorea import JobkoreaParser
 from parsers.groupby import GroupbyParser
 from parsers.fallback import FallbackParser
+from parsers.text_paste import parse_pasted_job_text
 from searchers.wanted import WantedSearcher
 from searchers.saramin import SaraminSearcher
 from searchers.jobkorea import JobkoreaSearcher
@@ -99,6 +100,8 @@ _PLATFORMS = [
     ("사람인", "saramin.co.kr"),
     ("잡코리아", "jobkorea.co.kr"),
     ("그룹바이", "groupby.kr"),
+    ("로켓펀치", "rocketpunch.com"),
+    ("점핏", "jumpit.co.kr"),
 ]
 
 
@@ -269,6 +272,25 @@ def collect(url: str) -> CollectResult:
         parser_name=parser_name,
         used_fallback=used_fallback,
         warnings=warnings,
+    )
+
+
+def collect_from_pasted_text(
+    raw_text: str,
+    source_url: str = "",
+    company_hint: str = "",
+    position_hint: str = "",
+) -> dict:
+    """붙여넣은 채용 공고 텍스트를 오프라인 파싱해 미리보기/저장용 dict로 반환.
+
+    로켓펀치·점핏 등 WAF/봇 차단 또는 로그인이 필요한 사이트의 공고를
+    정책을 준수하며 수집할 때 사용한다 (네트워크·브라우저 호출 없음).
+    """
+    return parse_pasted_job_text(
+        raw_text,
+        source_url=source_url,
+        company_hint=company_hint,
+        position_hint=position_hint,
     )
 
 
