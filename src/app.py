@@ -21,71 +21,147 @@ import service
 
 st.set_page_config(page_title="JobMate AI", page_icon="💼", layout="wide")
 
-# Clean Productivity Workspace 테마 (Linear / Notion / Wanted 감성)
+# Modern Executive Career OS 테마 (Fancy SaaS — Indigo/Slate Elevated Cards)
 st.markdown(
     """
     <style>
-    /* 1) 전역 타이포그래피 & 워크스페이스 크롬 */
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css');
+
+    /* Streamlit 기본 Deploy 버튼 숨김 & 투명 헤더 */
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+    .stDeployButton, [data-testid="stAppDeployButton"] {
+        display: none !important;
+    }
+
+    /* 1) 전역 타이포그래피 & 소프트 캔버스 */
     .stApp {
-        background-color: #FFFFFF;
-        color: #111827;
-        font-family: "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: radial-gradient(1200px 520px at 82% -10%, rgba(79, 70, 229, 0.06), transparent 60%),
+                    radial-gradient(900px 420px at 10% -5%, rgba(14, 165, 233, 0.045), transparent 55%),
+                    #F6F7FB !important;
+        color: #0F172A;
+        font-family: "Pretendard Variable", "Pretendard", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .stApp .main .block-container {
+        padding-top: 2rem !important;
+        padding-bottom: 3rem !important;
+        max-width: 1280px !important;
     }
     .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5 {
-        color: #111827;
-        letter-spacing: -0.02em;
+        color: #0F172A;
+        letter-spacing: -0.025em;
         font-weight: 700;
     }
     .stApp hr {
-        border-color: #E5E7EB !important;
-        margin: 1.15rem 0 !important;
+        border-color: rgba(226, 232, 240, 0.9) !important;
+        margin: 1.25rem 0 !important;
     }
     .stApp [data-testid="stCaptionContainer"] {
-        color: #6B7280;
+        color: #64748B;
     }
 
-    /* 2) 사이드바: 라이트 모노크롬 크롬 + 얇은 1px 경계 + 하단 상태 고정 */
+    /* 2) 사이드바: 겹침 완전 차단 + 프리미엄 워크스페이스 크롬 */
     section[data-testid="stSidebar"] {
-        background-color: #F9FAFB;
-        border-right: 1px solid #E5E7EB;
+        background: linear-gradient(180deg, #FFFFFF 0%, #FAFBFD 100%) !important;
+        border-right: 1px solid #E2E8F0 !important;
+        box-shadow: 2px 0 16px -8px rgba(15, 23, 42, 0.06);
     }
     section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-        display: flex !important;
-        flex-direction: column !important;
-        min-height: calc(100vh - 1rem);
-        padding-top: 0.75rem;
+        padding-top: 0.75rem !important;
+        padding-bottom: 1.25rem !important;
     }
-    section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"],
-    section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] > div,
-    section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {
-        display: flex !important;
-        flex-direction: column !important;
-        flex: 1 1 auto !important;
-        min-height: 0 !important;
-        gap: 0.2rem !important;
+    /* 모든 사이드바 블록 요소에 flex-shrink: 0 명시 → 텍스트-배경 겹침 원천 차단 */
+    section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+        gap: 0.35rem !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stElementContainer"] {
+        flex: 0 0 auto !important;
+        position: relative !important;
+        margin: 0 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {
+        position: relative !important;
+        z-index: 1;
     }
     section[data-testid="stSidebar"] p,
     section[data-testid="stSidebar"] label {
-        font-size: 0.92rem;
-        color: #374151;
+        font-size: 0.9rem;
+        color: #334155;
     }
-    /* 사이드바 네비게이션 링크 & 활성 필 (텍스트-배경 겹침 방지) */
+    /* 사이드바 브랜드 카드 */
+    .jm-sidebar-brand-card {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 12px 12px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #EEF2FF 0%, #F8FAFC 100%);
+        border: 1px solid #E0E7FF;
+        margin-bottom: 12px;
+    }
+    .jm-sidebar-logo {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+        color: #FFFFFF;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 0.85rem;
+        letter-spacing: -0.03em;
+        flex-shrink: 0;
+        box-shadow: 0 4px 12px -2px rgba(79, 70, 229, 0.45);
+    }
+    .jm-sidebar-brand {
+        font-size: 1.02rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.025em;
+        line-height: 1.25;
+        margin: 0;
+    }
+    .jm-sidebar-sub {
+        font-size: 0.74rem;
+        color: #64748B;
+        line-height: 1.3;
+        margin: 2px 0 0 0;
+    }
+    /* 섹션 라벨: 충분한 상하 여백 + 구분선으로 아래 링크와 물리적 겹침 불가 */
+    .jm-sidebar-section {
+        display: block !important;
+        position: relative !important;
+        font-size: 0.70rem !important;
+        font-weight: 700 !important;
+        color: #64748B !important;
+        letter-spacing: 0.06em !important;
+        text-transform: uppercase;
+        line-height: 1.5 !important;
+        padding: 14px 10px 8px 10px !important;
+        margin: 8px 0 4px 0 !important;
+        border-top: 1px solid #EEF2F7;
+    }
+    /* 사이드바 네비게이션 링크 & 인디고 활성 필 */
     section[data-testid="stSidebar"] [data-testid="stPageLink"] {
         margin: 0 !important;
         padding: 0 !important;
+        position: relative !important;
+        z-index: 2;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a {
         display: flex !important;
         align-items: center !important;
-        gap: 0.45rem !important;
-        min-height: 36px !important;
+        gap: 0.5rem !important;
+        min-height: 38px !important;
         height: auto !important;
         line-height: 1.35 !important;
-        border-radius: 8px !important;
-        padding: 0.45rem 0.7rem !important;
+        border-radius: 10px !important;
+        padding: 0.5rem 0.75rem !important;
         border: 1px solid transparent !important;
         box-sizing: border-box !important;
-        transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        transition: all 0.16s ease;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a > div,
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a p,
@@ -97,53 +173,37 @@ st.markdown(
         align-items: center !important;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a:hover {
-        background-color: #F3F4F6 !important;
-        color: #111827 !important;
+        background-color: #F1F5F9 !important;
+        color: #0F172A !important;
+        transform: translateX(2px);
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a[aria-current="page"] {
-        background-color: #ECEEF2 !important;
-        border-color: #E5E7EB !important;
-        color: #111827 !important;
+        background: linear-gradient(90deg, rgba(79, 70, 229, 0.12) 0%, rgba(99, 102, 241, 0.05) 100%) !important;
+        border-color: rgba(79, 70, 229, 0.22) !important;
+        box-shadow: inset 3px 0 0 #4F46E5;
+        color: #3730A3 !important;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] * {
-        font-size: 0.92rem !important;
+        font-size: 0.9rem !important;
         font-weight: 500 !important;
-        color: #374151 !important;
+        color: #334155 !important;
     }
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a[aria-current="page"] * {
-        font-weight: 600 !important;
-        color: #111827 !important;
-    }
-    .jm-sidebar-brand {
-        font-size: 1.08rem;
-        font-weight: 700;
-        color: #111827;
-        letter-spacing: -0.02em;
-        margin: 0 0 2px 0;
-    }
-    .jm-sidebar-sub {
-        font-size: 0.78rem;
-        color: #6B7280;
-        margin: 0 0 4px 0;
-    }
-    .jm-sidebar-section {
-        font-size: 0.72rem;
-        font-weight: 600;
-        color: #6B7280;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        padding: 0.65rem 0.65rem 0.2rem 0.65rem;
-        margin: 0;
+        font-weight: 700 !important;
+        color: #3730A3 !important;
     }
     .st-key-sidebar_health {
-        margin-top: auto !important;
-        padding-top: 0.5rem;
+        margin-top: 1rem !important;
+        padding: 12px 12px !important;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
     }
     .jm-health-title {
-        font-size: 0.72rem;
-        font-weight: 600;
-        color: #6B7280;
-        letter-spacing: 0.04em;
+        font-size: 0.70rem;
+        font-weight: 700;
+        color: #64748B;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         margin-bottom: 0.45rem;
     }
@@ -151,128 +211,246 @@ st.markdown(
         display: flex;
         align-items: center;
         gap: 8px;
-        font-size: 0.82rem;
-        color: #374151;
-        padding: 2px 0;
+        font-size: 0.80rem;
+        color: #334155;
+        padding: 3px 0;
     }
     .jm-health-dot {
-        width: 6px;
-        height: 6px;
+        width: 7px;
+        height: 7px;
         border-radius: 50%;
         display: inline-block;
         flex-shrink: 0;
     }
 
-    /* 3) KPI 메트릭 카드: 1px #E5E7EB 보더 + tabular-nums */
-    [data-testid="stMetric"] {
-        background-color: #FFFFFF;
-        border: 1px solid #E5E7EB;
+    /* 3) 대시보드 Fancy 히어로 배너 */
+    .jm-hero-banner {
+        background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFF 58%, #EEF2FF 100%);
+        border: 1px solid #E2E8F0;
+        border-radius: 16px;
+        padding: 22px 26px;
+        margin-bottom: 18px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 28px -16px rgba(79, 70, 229, 0.18);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+    }
+    .jm-hero-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #4F46E5;
+        background: rgba(79, 70, 229, 0.09);
+        border: 1px solid rgba(79, 70, 229, 0.18);
+        padding: 3px 10px;
+        border-radius: 999px;
+        margin-bottom: 8px;
+    }
+    .jm-hero-title {
+        font-size: 1.55rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.03em;
+        margin: 0;
+        line-height: 1.25;
+    }
+    .jm-hero-desc {
+        font-size: 0.88rem;
+        color: #64748B;
+        margin: 5px 0 0 0;
+    }
+    .jm-hero-pills {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+    .jm-hero-pill {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
         border-radius: 10px;
-        padding: 14px 16px;
-        box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
-        transition: border-color 0.15s ease;
+        padding: 8px 14px;
+        font-size: 0.80rem;
+        color: #334155;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .jm-hero-pill strong {
+        color: #0F172A;
+        font-weight: 700;
+    }
+
+    /* 4) KPI 메트릭 카드: 상단 인디고 액센트 + 입체 화이트 카드 */
+    [data-testid="stMetric"] {
+        background: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-top: 3px solid #4F46E5 !important;
+        border-radius: 14px !important;
+        padding: 16px 18px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 20px -14px rgba(15, 23, 42, 0.12);
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
     }
     [data-testid="stMetric"]:hover {
-        border-color: #D1D5DB;
+        transform: translateY(-2px);
+        border-color: #CBD5E1 !important;
+        border-top-color: #4F46E5 !important;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06), 0 14px 28px -14px rgba(79, 70, 229, 0.18);
     }
     [data-testid="stMetricLabel"] p {
-        color: #6B7280 !important;
-        font-size: 0.82rem !important;
-        font-weight: 500 !important;
+        color: #64748B !important;
+        font-size: 0.80rem !important;
+        font-weight: 600 !important;
     }
     [data-testid="stMetricValue"] {
-        color: #111827 !important;
-        font-weight: 700 !important;
+        color: #0F172A !important;
+        font-size: 1.75rem !important;
+        font-weight: 800 !important;
         font-variant-numeric: tabular-nums !important;
-        letter-spacing: -0.02em;
+        letter-spacing: -0.03em;
     }
     [data-testid="stMetricDelta"] {
         font-variant-numeric: tabular-nums !important;
+        font-weight: 600 !important;
     }
 
-    /* 4) 버튼: 정제된 #111827 프라이머리 & 모노크롬 세컨더리 */
+    /* 5) 버튼: 프리미엄 인디고 그라데이션 프라이머리 & 화이트 세컨더리 */
     button[kind="primary"],
     button[data-testid="stBaseButton-primary"],
     button[data-testid="stBaseButton-primaryFormSubmit"] {
-        background-color: #111827 !important;
+        background: linear-gradient(135deg, #4F46E5 0%, #6366F1 100%) !important;
         color: #FFFFFF !important;
-        border: 1px solid #111827 !important;
-        border-radius: 8px !important;
+        border: 1px solid #4F46E5 !important;
+        border-radius: 10px !important;
         font-weight: 600 !important;
-        transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+        box-shadow: 0 2px 8px -2px rgba(79, 70, 229, 0.45);
+        transition: all 0.16s ease;
     }
     button[kind="primary"]:hover,
     button[data-testid="stBaseButton-primary"]:hover,
     button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
-        background-color: #1F2937 !important;
-        border-color: #1F2937 !important;
-        box-shadow: 0 1px 3px rgba(17, 24, 39, 0.12);
+        background: linear-gradient(135deg, #4338CA 0%, #4F46E5 100%) !important;
+        border-color: #4338CA !important;
+        box-shadow: 0 6px 16px -4px rgba(79, 70, 229, 0.55);
+        transform: translateY(-1px);
     }
     button[kind="secondary"],
     button[data-testid="stBaseButton-secondary"],
     a[data-testid="stBaseLinkButton-secondary"] {
         background-color: #FFFFFF !important;
-        color: #111827 !important;
-        border: 1px solid #E5E7EB !important;
-        border-radius: 8px !important;
-        font-weight: 500 !important;
-        transition: background-color 0.14s ease, border-color 0.14s ease;
+        color: #1E293B !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+        transition: all 0.15s ease;
     }
     button[kind="secondary"]:hover,
     button[data-testid="stBaseButton-secondary"]:hover,
     a[data-testid="stBaseLinkButton-secondary"]:hover {
-        background-color: #F9FAFB !important;
-        border-color: #D1D5DB !important;
+        background-color: #F8FAFC !important;
+        border-color: #CBD5E1 !important;
+        color: #4F46E5 !important;
     }
 
-    /* 5) 카드 컨테이너 (칸반 / 매칭 카드 등 border=True 컨테이너) */
+    /* 6) 모던 필 탭바 (stTabs) */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 6px !important;
+        background: #EDF0F7 !important;
+        padding: 5px !important;
+        border-radius: 12px !important;
+        border: 1px solid #E2E8F0;
+    }
+    .stTabs [data-baseweb="tab"] {
+        border-radius: 9px !important;
+        padding: 8px 16px !important;
+        font-weight: 600 !important;
+        font-size: 0.88rem !important;
+        color: #475569 !important;
+        background: transparent !important;
+        border: none !important;
+        transition: all 0.15s ease;
+    }
+    .stTabs [aria-selected="true"] {
+        background: #FFFFFF !important;
+        color: #4338CA !important;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08) !important;
+    }
+    .stTabs [data-baseweb="tab-highlight"] {
+        display: none !important;
+    }
+
+    /* 7) 카드 컨테이너 (칸반 / 매칭 / STAR 카드 등) */
     [data-testid="stVerticalBlockBorderWrapper"] {
-        background-color: #FFFFFF;
-        border: 1px solid #E5E7EB !important;
-        border-radius: 10px !important;
-        box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03);
-        transition: border-color 0.14s ease, box-shadow 0.14s ease;
+        background-color: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 14px !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px -12px rgba(15, 23, 42, 0.08);
+        transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
     }
     [data-testid="stVerticalBlockBorderWrapper"]:hover {
-        border-color: #D1D5DB !important;
-        box-shadow: 0 2px 6px rgba(17, 24, 39, 0.05);
+        border-color: #CBD5E1 !important;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06), 0 10px 24px -12px rgba(79, 70, 229, 0.12);
     }
 
-    /* 6) 칸반 보드 컬럼 헤더 & 카드 타이포그래피 */
+    /* 8) 입력창·익스팬더·데이터프레임 정돈 */
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
+    [data-baseweb="select"] > div {
+        background-color: #FFFFFF !important;
+        border-color: #E2E8F0 !important;
+        border-radius: 10px !important;
+    }
+    [data-testid="stExpander"] {
+        background-color: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 12px !important;
+    }
+    [data-testid="stDataFrame"] {
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #FFFFFF;
+    }
+
+    /* 9) 칸반 보드 컬럼 헤더 & 카드 타이포그래피 */
     .jm-kanban-col-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 6px 10px;
+        padding: 8px 12px;
         margin-bottom: 10px;
-        background-color: #F9FAFB;
-        border: 1px solid #E5E7EB;
-        border-radius: 8px;
+        background: linear-gradient(135deg, #F8FAFC 0%, #EEF2FF 100%);
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
         font-size: 0.86rem;
-        font-weight: 600;
-        color: #111827;
+        font-weight: 700;
+        color: #0F172A;
     }
     .jm-kanban-count {
-        font-size: 0.76rem;
-        font-weight: 600;
-        color: #6B7280;
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #4F46E5;
         background-color: #FFFFFF;
-        border: 1px solid #E5E7EB;
+        border: 1px solid #E0E7FF;
         border-radius: 999px;
-        padding: 1px 8px;
+        padding: 1px 9px;
         font-variant-numeric: tabular-nums;
     }
     .jm-kanban-company {
-        font-size: 0.92rem;
-        font-weight: 600;
-        color: #111827;
+        font-size: 0.94rem;
+        font-weight: 700;
+        color: #0F172A;
         line-height: 1.35;
         margin: 0;
         word-break: keep-all;
     }
     .jm-kanban-position {
-        font-size: 0.80rem;
-        color: #6B7280;
+        font-size: 0.81rem;
+        color: #64748B;
         line-height: 1.35;
         margin: 2px 0 0 0;
         word-break: keep-all;
@@ -284,7 +462,7 @@ st.markdown(
         gap: 6px;
         margin-top: 8px;
         padding-top: 8px;
-        border-top: 1px solid #F3F4F6;
+        border-top: 1px solid #F1F5F9;
     }
     </style>
     """,
@@ -1213,13 +1391,6 @@ def _render_insights(ins: dict) -> None:
 # 탭 0: 대시보드
 # ---------------------------------------------------------------------------
 def _render_dashboard_tab() -> None:
-    st.subheader("대시보드")
-    c1, c2 = st.columns([4, 1])
-    with c2:
-        st.write("")
-        if st.button("새로고침", key="dash_refresh"):
-            st.session_state.dash_rows = None
-
     if st.session_state.dash_rows is None:
         st.session_state["dash_fallback_notice"] = None
         try:
@@ -1238,15 +1409,40 @@ def _render_dashboard_tab() -> None:
                     "로컬 데모 모드 · Google Sheets 미연동으로 **샘플 공고 데이터**를 표시 중입니다."
                 )
 
+    rows = st.session_state.dash_rows or []
+    s = service.dashboard_summary(rows) if rows else {"total": 0, "new_this_week": 0, "upcoming": [], "rolling": 0}
+    mode_label = "데모 워크스페이스" if st.session_state.get("dash_fallback_notice") else "Google Sheets 실시간 연동"
+
+    hero_l, hero_r = st.columns([5, 1])
+    with hero_l:
+        st.markdown(
+            f"<div class='jm-hero-banner'>"
+            f"<div>"
+            f"<div class='jm-hero-eyebrow'>✨ CAREER COMMAND CENTER · {escape(mode_label)}</div>"
+            f"<div class='jm-hero-title'>JobMate AI 취업 대시보드</div>"
+            f"<div class='jm-hero-desc'>채용 공고 수집부터 이력서 매칭, 리라이트, STAR 모의면접까지 한눈에 관리합니다.</div>"
+            f"</div>"
+            f"<div class='jm-hero-pills'>"
+            f"<div class='jm-hero-pill'>전체 공고 <strong>{s['total']}건</strong></div>"
+            f"<div class='jm-hero-pill'>마감 임박 <strong>{len(s['upcoming'])}건</strong></div>"
+            f"</div>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    with hero_r:
+        st.write("")
+        st.write("")
+        if st.button("🔄 새로고침", key="dash_refresh", use_container_width=True):
+            st.session_state.dash_rows = None
+            st.rerun()
+
     if st.session_state.get("dash_fallback_notice"):
         st.info(st.session_state["dash_fallback_notice"])
 
-    rows = st.session_state.dash_rows or []
     if not rows:
         st.info("저장된 공고가 없습니다. '수집' 탭에서 공고를 추가해 보세요.")
         return
 
-    s = service.dashboard_summary(rows)
     labelmap = service.STATUS_LABELS
 
     # 상단 KPI 4개 (고정)
@@ -2535,13 +2731,17 @@ _pages = [
 _nav = st.navigation(_pages, position="hidden")  # 기본 메뉴 숨김 → 아래 page_link로 직접 배치
 
 with st.sidebar:
-    # 상단 고정: 브랜드 + 메뉴
+    # 상단 브랜드 카드
     st.markdown(
-        "<div class='jm-sidebar-brand'>💼 JobMate AI</div>"
-        "<div class='jm-sidebar-sub'>채용 공고 수집·관리·알림</div>",
+        "<div class='jm-sidebar-brand-card'>"
+        "<div class='jm-sidebar-logo'>JM</div>"
+        "<div>"
+        "<div class='jm-sidebar-brand'>JobMate AI</div>"
+        "<div class='jm-sidebar-sub'>Career OS · AI Job Copilot</div>"
+        "</div>"
+        "</div>",
         unsafe_allow_html=True,
     )
-    st.divider()
     st.page_link(_pages[0])           # 대시보드
     st.markdown("<div class='jm-sidebar-section'>채용공고</div>", unsafe_allow_html=True)
     st.page_link(_pages[1])           # 수집
@@ -2552,9 +2752,8 @@ with st.sidebar:
     st.markdown("<div class='jm-sidebar-section'>알림 · 관리</div>", unsafe_allow_html=True)
     st.page_link(_pages[3])           # 마감 알림
     st.page_link(_pages[4])           # 지원상태 변경
-    # 하단 고정: 환경 상태 (CSS margin-top:auto로 사이드바 최하단)
+    # 하단 환경 상태 카드
     with st.container(key="sidebar_health"):
-        st.divider()
         _render_health_content()
 
 # 선택된 페이지를 메인 영역에 렌더
