@@ -323,6 +323,7 @@ DEFAULTS = {
     "ab_compare_result": None,      # 직전 이력서 A/B 비교 결과
     "coach_tailor_result": None,    # 직전 맞춤 이력서 리라이트 결과
     "coach_ab_records": None,       # 이력서 버전 A/B 합격률 트래커 이력(세션 편집용)
+    "coach_ab_is_demo": False,      # A/B 트래커에 표시 중인 데이터가 데모 샘플인지 여부
     "coach_star_result": None,      # 직전 STAR 모의면접 채점 결과
 }
 for _k, _v in DEFAULTS.items():
@@ -2265,12 +2266,14 @@ def _render_ab_pass_rate_section() -> None:
     )
 
     if st.session_state.coach_ab_records is None:
-        st.session_state.coach_ab_records = [dict(r) for r in service.SAMPLE_AB_APPLICATIONS]
+        st.session_state.coach_ab_records = []
+        st.session_state.coach_ab_is_demo = False
 
-    c_load1, c_load2, _ = st.columns([1.8, 1.8, 3])
+    c_load1, c_load2, c_load3, _ = st.columns([1.8, 1.9, 1.1, 2.2])
     with c_load1:
-        if st.button("🧪 오프라인 샘플 이력 불러오기", key="ab_load_sample"):
+        if st.button("🧪 데모 샘플 불러오기", key="ab_load_sample"):
             st.session_state.coach_ab_records = [dict(r) for r in service.SAMPLE_AB_APPLICATIONS]
+            st.session_state.coach_ab_is_demo = True
             st.rerun()
     with c_load2:
         if st.button("🔄 Google Sheets 이력 동기화", key="ab_load_sheets"):
@@ -2286,12 +2289,23 @@ def _render_ab_pass_rate_section() -> None:
                         }
                         for r in rows
                     ]
+                    st.session_state.coach_ab_is_demo = False
                     st.toast(f"Google Sheets에서 {len(rows)}건을 불러왔습니다.", icon="✅")
                     st.rerun()
                 else:
                     st.info("Google Sheets에 저장된 공고가 없어 현재 데이터를 유지합니다.")
             except Exception as e:
                 st.warning(f"Google Sheets 미연동(오프라인 모드): {e}")
+    with c_load3:
+        if st.button("🗑️ 초기화", key="ab_clear_records"):
+            st.session_state.coach_ab_records = []
+            st.session_state.coach_ab_is_demo = False
+            st.rerun()
+
+    if st.session_state.coach_ab_is_demo:
+        st.caption(
+            "ⓘ 현재 **오프라인 데모 샘플**을 표시 중입니다. 실제 지원 결과를 추가하면 데모 샘플은 자동으로 비워집니다."
+        )
 
     with st.expander("➕ 지원 결과 1건 추가", expanded=False):
         with st.form("ab_add_record_form"):
@@ -2304,6 +2318,9 @@ def _render_ab_pass_rate_section() -> None:
                 ["서류합격", "면접", "최종합격", "불합격", "지원완료"],
             )
             if st.form_submit_button("이력 추가", type="primary"):
+                if st.session_state.coach_ab_is_demo:
+                    st.session_state.coach_ab_records = []
+                    st.session_state.coach_ab_is_demo = False
                 st.session_state.coach_ab_records.append(
                     {
                         "company": new_comp.strip() or "(회사 미상)",

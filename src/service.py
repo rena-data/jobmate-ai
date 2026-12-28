@@ -31,14 +31,14 @@ from matcher import (
 )
 from weekly_digest import build_weekly_digest as _build_weekly_digest
 from resume_coach import (
-    SAMPLE_AB_APPLICATIONS,
+    SAMPLE_AB_APPLICATIONS as SAMPLE_AB_APPLICATIONS,
     compute_resume_ab_pass_rates as _compute_resume_ab_pass_rates,
     tailor_resume_for_job as _tailor_resume_for_job,
 )
 from mock_interview import (
-    SAMPLE_MOCK_QUESTIONS,
-    SAMPLE_STRONG_STAR_ANSWER,
-    SAMPLE_WEAK_STAR_ANSWER,
+    SAMPLE_MOCK_QUESTIONS as SAMPLE_MOCK_QUESTIONS,
+    SAMPLE_STRONG_STAR_ANSWER as SAMPLE_STRONG_STAR_ANSWER,
+    SAMPLE_WEAK_STAR_ANSWER as SAMPLE_WEAK_STAR_ANSWER,
     evaluate_star_answer as _evaluate_star_answer,
 )
 from parsers.base import (

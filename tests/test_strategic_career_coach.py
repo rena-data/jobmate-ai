@@ -285,3 +285,94 @@ def test_service_wrappers_work_offline():
     )
     assert star["total_score"] >= 75
     assert len(star["follow_up_questions"]) >= 3
+
+
+# ---------------------------------------------------------------------------
+# 5. Regression Tests for P2 Review Fixes
+# ---------------------------------------------------------------------------
+def test_tailor_resume_does_not_invent_experience_for_short_or_empty_resume():
+    # 하이라이트가 1개뿐인 이력서: 없는 2/3번 경험을 지어내지 않아야 함
+    short_resume = (
+        "핵심 기술: Python, FastAPI, RAG\n"
+        "- Python과 FastAPI로 내부 검색 API를 개발함"
+    )
+    res_short = resume_coach.tailor_resume_for_job(short_resume, SAMPLE_JD, use_gemini=False)
+    experience_bullets = [
+        b for b in res_short["rewritten_bullets"] if "작성 가이드" not in b["focus"]
+    ]
+    assert len(experience_bullets) == 1
+    assert "내부 검색 API" in experience_bullets[0]["rewritten"]
+    assert all("이해관계자 리포팅" not in b["rewritten"] for b in res_short["rewritten_bullets"])
+
+    # 하이라이트가 전혀 없는 이력서: 플레이스홀더 가이드로만 표시
+    skills_only_resume = "보유 기술: Python, SQL"
+    res_empty = resume_coach.tailor_resume_for_job(skills_only_resume, SAMPLE_JD, use_gemini=False)
+    assert all("작성 가이드" in b["focus"] for b in res_empty["rewritten_bullets"])
+    assert "[작성 가이드 / 플레이스홀더]" in res_empty["cover_letter_draft"]
+
+
+def test_ab_pass_rates_classifies_negative_outcomes_before_positive_stages():
+    apps = [
+        # 최종불합격: 서류 통과 O, 면접 진입 O, 최종합격 X, 불합격 O
+        {"resume_version": "v1", "status": "최종불합격"},
+        # 최종탈락: 서류 통과 O, 면접 진입 O, 최종합격 X, 불합격 O
+        {"resume_version": "v1", "status": "최종탈락"},
+        # 면접불합격: 서류 통과 O, 면접 진입 O, 최종합격 X, 불합격 O
+        {"resume_version": "v1", "status": "면접불합격"},
+        # 서류불합격: 서류 통과 X, 면접 진입 X, 최종합격 X, 불합격 O
+        {"resume_version": "v1", "status": "서류불합격"},
+        # 최종합격: 서류 통과 O, 면접 진입 O, 최종합격 O, 불합격 X
+        {"resume_version": "v2", "status": "최종합격"},
+    ]
+
+    report = resume_coach.compute_resume_ab_pass_rates(apps)
+    by_ver = {v["version"]: v for v in report["versions"]}
+
+    v1 = by_ver["v1"]
+    assert v1["total_applied"] == 4
+    assert v1["document_pass_count"] == 3  # 최종불합격, 최종탈락, 면접불합격
+    assert v1["interview_count"] == 3      # 최종불합격, 최종탈락, 면접불합격
+    assert v1["final_pass_count"] == 0     # 어느 것도 최종합격으로 오분류되면 안 됨
+    assert v1["rejected_count"] == 4
+    assert v1["final_pass_rate"] == 0.0
+
+    v2 = by_ver["v2"]
+    assert v2["final_pass_count"] == 1
+    assert v2["final_pass_rate"] == 100.0
+
+
+def test_star_evaluator_rebuilds_fallback_coaching_from_gemini_scores():
+    # 오프라인 규칙 채점에서는 높은 점수를 받는 강한 답변이지만,
+    # Gemini가 Result=4점(누락)으로 채점하고 follow_up/tips를 생략한 경우:
+    # 폴백 꼬리질문과 개선 팁이 새로운 Gemini 점수(Result 누락) 기준으로 재계산되어야 함.
+    gemini_scores_only = json.dumps(
+        {
+            "scores": {"Situation": 22, "Task": 21, "Action": 20, "Result": 4},
+            "follow_up_questions": [],
+            "improvement_tips": [],
+        },
+        ensure_ascii=False,
+    )
+    ev = mock_interview.evaluate_star_answer(
+        SAMPLE_JD,
+        mock_interview.SAMPLE_MOCK_QUESTIONS[0],
+        mock_interview.SAMPLE_STRONG_STAR_ANSWER,
+        use_gemini=True,
+        client=_FakeGeminiClient(gemini_scores_only),
+    )
+
+    assert ev["source"] == "gemini"
+    assert ev["total_score"] == 67
+    assert ev["missing_components"] == ["Result"]
+    assert ev["follow_up_questions"][0]["target_area"] == "Result"
+    assert any("수치" in tip or "정량" in tip or "Result" in tip for tip in ev["improvement_tips"])
+
+
+def test_app_ab_tracker_starts_empty_and_clears_demo_before_real_entry():
+    app_source = (
+        Path(__file__).resolve().parent.parent / "src" / "app.py"
+    ).read_text(encoding="utf-8")
+    # 초기화 시 데모 샘플을 자동 주입하지 않고 빈 리스트로 시작
+    assert "st.session_state.coach_ab_records = []" in app_source
+    assert "coach_ab_is_demo" in app_source
+    assert "if st.session_state.coach_ab_is_demo:" in app_source

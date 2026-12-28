@@ -156,7 +156,7 @@ def _build_component_feedback(
         },
         "Action": {
             "충분": (
-                f"구체적인 실행과 기술적 선택이 돋보입니다"
+                "구체적인 실행과 기술적 선택이 돋보입니다"
                 + (f" (JD 연계 스킬: {', '.join(matched_jd_skills[:3])})." if matched_jd_skills else ".")
             ),
             "보완 필요": "어떤 기술/방법을 선택했는지와 대안 대비 선택 이유(트레이드오프)를 한 단계 더 풀어주세요.",
@@ -478,8 +478,24 @@ def evaluate_star_answer(
                     ]
                     if parsed["follow_up_questions"]:
                         follow_up_questions = parsed["follow_up_questions"]
+                    else:
+                        follow_up_questions = _build_follow_up_questions(
+                            job_norm,
+                            missing_components,
+                            scores,
+                            jd_skills,
+                            answer_skills,
+                        )
                     if parsed["improvement_tips"]:
                         improvement_tips = parsed["improvement_tips"]
+                    else:
+                        improvement_tips = _build_improvement_tips(
+                            missing_components,
+                            scores,
+                            ans_clean,
+                            jd_skills,
+                            answer_skills,
+                        )
                     source = "gemini"
             except Exception:
                 pass

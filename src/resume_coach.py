@@ -47,23 +47,28 @@ _STATUS_NORMALIZE_MAP: dict[str, str] = {
     "서류합격": "document_pass",
     "서류통과": "document_pass",
     "서류": "document_pass",
-    # 면접 진행 (서류 통과 포함)
+    # 면접 진행 / 면접 불합격 (서류 통과 및 면접 진입 포함)
     "interview": "interview",
     "면접": "interview",
     "면접예정": "interview",
     "면접진행": "interview",
     "면접중": "interview",
     "면접탈락": "interview_fail",
+    "면접불합격": "interview_fail",
     "interview_fail": "interview_fail",
-    # 최종 합격 (서류·면접 통과 포함)
+    # 최종 합격 / 최종 불합격
     "final_pass": "final_pass",
     "최종합격": "final_pass",
     "합격": "final_pass",
+    "final_fail": "final_fail",
+    "최종탈락": "final_fail",
+    "최종불합격": "final_fail",
     # 불합격 / 서류 탈락
     "rejected": "rejected",
     "불합격": "rejected",
     "탈락": "rejected",
     "서류탈락": "rejected",
+    "서류불합격": "rejected",
     "document_fail": "rejected",
     # 미지원 (합격률 분모에서 제외)
     "interest": "unapplied",
@@ -133,78 +138,89 @@ def _build_offline_tailored_bullets(
     missing_required: list[str],
     missing_preferred: list[str],
 ) -> list[dict[str, str]]:
-    """오프라인 결정적 방식으로 JD 맞춤형 한국어 경력기술서 불릿 3~4건을 생성한다."""
+    """오프라인 결정적 방식으로 이력서 원문 근거에 기반한 JD 맞춤 불릿을 생성한다.
+
+    원문 이력서에 없는 경험을 임의로 지어내지 않으며, 하이라이트가 부족할 경우
+    작성 가이드 플레이스홀더로 명확히 구분한다.
+    """
     company = job_norm["company"] or "지원 기업"
     position = job_norm["position"] or "해당 포지션"
     jd_focus = _extract_jd_focus_phrase(job_norm)
 
     bullets: list[dict[str, str]] = []
-
-    # 1) 핵심 직무 정렬 불릿 (일치 스킬 + 이력서 대표 경험 결합)
     primary_skills = ", ".join(matched_skills[:3]) if matched_skills else "보유 핵심 역량"
-    base_exp_1 = resume_highlights[0] if resume_highlights else f"{position} 관련 실무 프로젝트 수행"
-    bullets.append(
-        {
-            "focus": "핵심 직무 정렬",
-            "original_hint": base_exp_1,
-            "rewritten": (
-                f"[{jd_focus} 역량] {primary_skills} 기반으로 '{base_exp_1}' 과제를 주도적으로 설계·구현하여 "
-                f"업무 처리 효율과 산출물 품질을 개선 (정량 지표: 처리 시간 단축률/정확도 % 보강 권장)."
-            ),
-        }
-    )
-
-    # 2) 문제 해결 & 엔지니어링 임팩트 불릿
     secondary_skills = (
         ", ".join(matched_skills[2:5])
         if len(matched_skills) > 2
         else primary_skills
     )
-    base_exp_2 = (
-        resume_highlights[1]
-        if len(resume_highlights) > 1
-        else f"{secondary_skills} 기반 데이터·서비스 파이프라인 안정화"
-    )
-    bullets.append(
-        {
-            "focus": "문제 해결 · 정량 성과",
-            "original_hint": base_exp_2,
-            "rewritten": (
-                f"[문제 해결 · 자동화] {secondary_skills}을(를) 활용해 '{base_exp_2}'의 반복 병목을 해소하고, "
-                f"예외 처리·검증 체계를 구축해 {company} {position} 직무에 즉시 기여 가능한 운영 안정성 확보."
-            ),
-        }
-    )
 
-    # 3) 협업/비즈니스 임팩트 불릿
-    base_exp_3 = (
-        resume_highlights[2]
-        if len(resume_highlights) > 2
-        else "지표 정의 및 이해관계자 리포팅 자동화"
-    )
-    bullets.append(
-        {
-            "focus": "비즈니스 임팩트 · 협업",
-            "original_hint": base_exp_3,
-            "rewritten": (
-                f"[의사결정 기여] '{base_exp_3}' 경험을 바탕으로 요구사항을 핵심 KPI로 구조화하고 "
-                f"실무자 피드백을 반영해 반복 개선 사이클을 정착."
-            ),
-        }
-    )
+    if not resume_highlights:
+        bullets.append(
+            {
+                "focus": "작성 가이드 / 플레이스홀더",
+                "original_hint": "이력서 본문에서 프로젝트/경력 항목이 감지되지 않음",
+                "rewritten": (
+                    f"[작성 가이드 / 플레이스홀더] {company} {position}의 '{jd_focus}' 업무와 연결되는 "
+                    f"실제 프로젝트 1~3건을 '{primary_skills} 활용 → 문제 해결 과정 → 정량 성과(%·시간·비용)' "
+                    f"형식으로 입력해 주세요."
+                ),
+            }
+        )
+    else:
+        # 1) 핵심 직무 정렬 불릿 (원문 1번 하이라이트 기반)
+        base_exp_1 = resume_highlights[0]
+        bullets.append(
+            {
+                "focus": "핵심 직무 정렬",
+                "original_hint": base_exp_1,
+                "rewritten": (
+                    f"[{jd_focus} 역량] {primary_skills} 기반으로 '{base_exp_1}' 과제를 주도적으로 설계·구현하여 "
+                    f"업무 처리 효율과 산출물 품질을 개선 (정량 지표: 처리 시간 단축률/정확도 % 보강 권장)."
+                ),
+            }
+        )
 
-    # 4) 누락 고우선순위 키워드 보완 프레이밍 (허위 기재 금지, 학습/유사 경험 연계)
+        # 2) 문제 해결 & 엔지니어링 임팩트 불릿 (원문 2번 하이라이트가 있을 때만 생성)
+        if len(resume_highlights) >= 2:
+            base_exp_2 = resume_highlights[1]
+            bullets.append(
+                {
+                    "focus": "문제 해결 · 정량 성과",
+                    "original_hint": base_exp_2,
+                    "rewritten": (
+                        f"[문제 해결 · 자동화] {secondary_skills}을(를) 활용해 '{base_exp_2}'의 반복 병목을 해소하고, "
+                        f"예외 처리·검증 체계를 구축해 {company} {position} 직무에 즉시 기여 가능한 운영 안정성 확보."
+                    ),
+                }
+            )
+
+        # 3) 협업/비즈니스 임팩트 불릿 (원문 3번 하이라이트가 있을 때만 생성)
+        if len(resume_highlights) >= 3:
+            base_exp_3 = resume_highlights[2]
+            bullets.append(
+                {
+                    "focus": "비즈니스 임팩트 · 협업",
+                    "original_hint": base_exp_3,
+                    "rewritten": (
+                        f"[의사결정 기여] '{base_exp_3}' 경험을 바탕으로 요구사항을 핵심 KPI로 구조화하고 "
+                        f"실무자 피드백을 반영해 반복 개선 사이클을 정착."
+                    ),
+                }
+            )
+
+    # 4) 누락 고우선순위 키워드 보완 가이드 (허위 기재 금지, 작성 가이드로 명시)
     priority_missing = (missing_required + missing_preferred)[:3]
     if priority_missing:
         missing_str = ", ".join(priority_missing)
         bullets.append(
             {
-                "focus": "핵심 키워드 보완 연계",
+                "focus": "작성 가이드 / 핵심 키워드 보완",
                 "original_hint": f"JD 요구 키워드: {missing_str}",
                 "rewritten": (
-                    f"[확장 역량 · 빠른 온보딩] 기존 {primary_skills} 실무 경험을 토대로 "
-                    f"공고 핵심 요구 기술인 {missing_str} 영역의 아키텍처·모범 사례를 정리하고 "
-                    f"사이드 프로젝트/PoC로 검증하여 입사 후 빠른 실무 적용 준비."
+                    f"[작성 가이드 / 키워드 보완] 기존 {primary_skills} 경험을 바탕으로 "
+                    f"공고 핵심 요구 기술인 {missing_str} 관련 유사 경험·학습 내용 또는 PoC 계획을 "
+                    f"사실에 근거해 보강하세요."
                 ),
             }
         )
@@ -225,23 +241,23 @@ def _build_offline_cover_letter(
     jd_focus = _extract_jd_focus_phrase(job_norm)
 
     matched_text = ", ".join(matched_skills[:4]) if matched_skills else "문제 해결 및 실행 역량"
-    highlight_text = (
-        resume_highlights[0]
-        if resume_highlights
-        else "데이터·소프트웨어 기반 실무 프로젝트를 주도적으로 완수한 경험"
-    )
-
     p1 = (
         f"안녕하세요. {company}의 {position} 포지션에 지원하는 지원자입니다. "
         f"공고에서 강조한 '{jd_focus}' 과제에 깊은 공감을 느꼈으며, "
         f"그동안 {matched_text} 역량을 실무에 적용해 문제를 구조적으로 해결해 온 경험을 바탕으로 "
         f"팀의 핵심 목표 달성에 기여하고자 지원했습니다."
     )
-    p2 = (
-        f"대표적으로 '{highlight_text}' 프로젝트를 수행하며 요구사항 정의부터 구현·검증까지 "
-        f"엔드투엔드로 책임진 경험이 있습니다. 단순히 기능을 구현하는 데 그치지 않고 "
-        f"재현 가능한 품질 기준과 자동화 흐름을 정립해 협업 효율을 높여 왔습니다."
-    )
+    if resume_highlights:
+        p2 = (
+            f"대표적으로 '{resume_highlights[0]}' 프로젝트를 수행하며 요구사항 정의부터 구현·검증까지 "
+            f"엔드투엔드로 책임진 경험이 있습니다. 단순히 기능을 구현하는 데 그치지 않고 "
+            f"재현 가능한 품질 기준과 자동화 흐름을 정립해 협업 효율을 높여 왔습니다."
+        )
+    else:
+        p2 = (
+            "[작성 가이드 / 플레이스홀더] 본인의 대표 프로젝트 1건과 "
+            f"{matched_text} 활용 과정, 그리고 전/후 정량 성과(%·시간·비용)를 2~3문장으로 보강하세요."
+        )
     if missing_high_priority:
         gap_text = ", ".join(missing_high_priority[:3])
         p3 = (
@@ -516,16 +532,24 @@ def _normalize_application_status(raw_status: Any) -> str:
         return "unapplied"
     if cleaned in _STATUS_NORMALIZE_MAP:
         return _STATUS_NORMALIZE_MAP[cleaned]
+
+    # 부정(탈락/불합격) 판정을 긍정(합격/최종) 부분 문자열 매칭보다 먼저 수행
+    is_negative = any(tok in cleaned for tok in ("불합격", "탈락", "fail", "reject"))
+    if is_negative:
+        if "최종" in cleaned or "final" in cleaned:
+            return "final_fail"
+        if "면접" in cleaned or "interview" in cleaned:
+            return "interview_fail"
+        return "rejected"
+
     if "최종" in cleaned:
         return "final_pass"
-    if "면접" in cleaned and "탈락" in cleaned:
-        return "interview_fail"
     if "면접" in cleaned:
         return "interview"
     if "서류" in cleaned and ("합격" in cleaned or "통과" in cleaned):
         return "document_pass"
-    if "불합격" in cleaned or "탈락" in cleaned:
-        return "rejected"
+    if "합격" in cleaned:
+        return "final_pass"
     if "지원" in cleaned:
         return "applied"
     return "unapplied"
@@ -598,6 +622,11 @@ def compute_resume_ab_pass_rates(
             bucket["interview_count"] += 1
             bucket["final_pass_count"] += 1
             bucket["status_breakdown"]["최종합격"] += 1
+        elif norm_status == "final_fail":
+            bucket["document_pass_count"] += 1
+            bucket["interview_count"] += 1
+            bucket["rejected_count"] += 1
+            bucket["status_breakdown"]["불합격"] += 1
         elif norm_status == "interview":
             bucket["document_pass_count"] += 1
             bucket["interview_count"] += 1
@@ -606,7 +635,7 @@ def compute_resume_ab_pass_rates(
             bucket["document_pass_count"] += 1
             bucket["interview_count"] += 1
             bucket["rejected_count"] += 1
-            bucket["status_breakdown"]["면접"] += 1
+            bucket["status_breakdown"]["불합격"] += 1
         elif norm_status == "document_pass":
             bucket["document_pass_count"] += 1
             bucket["status_breakdown"]["서류합격"] += 1
